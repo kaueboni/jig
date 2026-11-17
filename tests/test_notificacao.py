@@ -23,7 +23,7 @@ def test_ligada_respeita_config_e_ambiente(monkeypatch):
 
 def test_avisar_encurta_e_nunca_levanta(avisos, monkeypatch):
     assert notificacao.avisar("PRD-1 estacionado", "linha\ncom   espaços " + "x" * 400, evento="estacionado")
-    titulo, texto, _, _ = avisos[-1]
+    titulo, texto, *_ = avisos[-1]
     assert texto.startswith("linha com espaços") and len(texto) == 240 and texto.endswith("…")
 
     def quebra(*a):
@@ -49,13 +49,17 @@ def test_comando_linux_e_mac(monkeypatch):
     assert notificacao.comando_mac("t", 'diz "oi"', None)[0] == "osascript"
     monkeypatch.setattr(notificacao.shutil, "which", lambda nome: "/usr/bin/" + nome)
     assert "critical" in notificacao.comando_linux("t", "x", True)
+    fixo = notificacao.comando_linux("t", "x", False, fixo=True)
+    assert "critical" in fixo and fixo[fixo.index("-t") + 1] == "0"
     assert notificacao.comando_mac("t", "x", "https://pr")[-2:] == ["-open", "https://pr"]
 
 
 def test_cli_notificar(avisos):
     r = CliRunner().invoke(app, ["notificar", "oi"])
     assert r.exit_code == 0, r.output
-    assert avisos == [("teste", "oi", None, False)]
+    assert avisos == [("teste", "oi", None, False, False)]
+    CliRunner().invoke(app, ["notificar", "fixo", "--persistente"])
+    assert avisos[-1][-1] is True
 
 
 # ---------------------------------------------------------------- no turno
@@ -71,12 +75,13 @@ def test_turno_sem_github_avisa_pronto_e_fim(projeto, avisos):
     assert titulos == ["PRD-001 pronto na branch", "Fim do turno"]
     assert avisos[0][2].startswith("file:") and avisos[0][2].endswith("INBOX.md")
     assert "0 PR(s) · 1 estacionado(s)" in avisos[1][1]
+    assert avisos[0][4] is True and avisos[1][4] is False  # pronto fica na tela; o fim some sozinho
 
 
 def test_estacionado_avisa_urgente(projeto, avisos):
     _rodar(Roteiro(auditor=["VEREDITO: REPROVADO"], advisor_diag="BLOQUEIO: precisa de dependência nova"))
-    titulo, texto, abrir, urgente = avisos[0]
-    assert titulo == "PRD-001 estacionado" and urgente
+    titulo, texto, abrir, urgente, fixo = avisos[0]
+    assert titulo == "PRD-001 estacionado" and urgente and fixo
     assert texto.startswith("T2: BLOQUEIO") or texto.startswith("T1: BLOQUEIO")
 
 
@@ -101,3 +106,21 @@ def test_desligado_no_config_nao_avisa(projeto, avisos):
     cfg.write_text(cfg.read_text(encoding="utf-8") + "\n[notificacao]\ndesktop = false\n", encoding="utf-8")
     _rodar(Roteiro())
     assert avisos == []
+
+
+def test_persistente_no_windows_vira_lembrete_com_botoes():
+    xml = notificacao.xml_toast("PRD-7 estacionado", "motivo", "file:///C:/p/.firma/INBOX.md", fixo=True)
+    assert 'scenario="reminder"' in xml
+    assert '<action content="Abrir" activationType="protocol" arguments="file:///C:/p/.firma/INBOX.md"/>' in xml
+    assert 'arguments="dismiss"' in xml
+    sem_link = notificacao.xml_toast("t", "x", None, fixo=True)
+    assert "Abrir" not in sem_link and "Dispensar" in sem_link
+    assert "scenario" not in notificacao.xml_toast("t", "x", None)
+
+
+def test_persistente_config():
+    assert notificacao.persistente({}, "pr") and notificacao.persistente({}, "estacionado")
+    assert not notificacao.persistente({}, "fim")
+    assert notificacao.persistente({"notificacao": {"persistente": True}}, "fim")
+    assert not notificacao.persistente({"notificacao": {"persistente": False}}, "pr")
+    assert notificacao.persistente({"notificacao": {"persistente": ["quota"]}}, "quota")

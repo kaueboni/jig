@@ -102,9 +102,10 @@ Avisos no desktop: a Firma mostra uma notificação do sistema quando um PR fica
 [notificacao]
 desktop = true
 eventos = ["pr", "estacionado", "quota", "fim"]
+persistente = ["pr", "estacionado"]   # ficam na tela até o clique; true/false vale para todos
 ```
 
-`FIRMA_NOTIFICAR=0` no ambiente desliga tudo.
+No Windows, os persistentes viram lembretes com os botões Abrir e Dispensar. No macOS, para ficarem na tela, mude o estilo das notificações do app do terminal para "Alertas" em Ajustes > Notificações. `FIRMA_NOTIFICAR=0` no ambiente desliga tudo.
 
 Skills do projeto: prefira `.claude/skills/`, que o Claude e o OpenCode leem (`.opencode/skills/` só vale para os papéis no Gemini). Elas não precisam estar no git. Os agentes só enxergam as skills do projeto, nunca as globais da sua máquina.
 

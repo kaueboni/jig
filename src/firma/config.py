@@ -30,7 +30,8 @@ PADRAO = {
         "rodadas": 3,
     },
     # Avisos no desktop (veja notificacao.py). Eventos: pr, estacionado, quota, fim.
-    "notificacao": {"desktop": True, "eventos": ["pr", "estacionado", "quota", "fim"]},
+    # `persistente`: eventos que ficam na tela até o clique (ou true/false para todos).
+    "notificacao": {"desktop": True, "eventos": ["pr", "estacionado", "quota", "fim"], "persistente": ["pr", "estacionado"]},
 }
 
 # papel (como aparece no código) → seção no config.toml

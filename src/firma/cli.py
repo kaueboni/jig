@@ -380,19 +380,21 @@ def status() -> None:
 def notificar(
     texto: str = typer.Argument("Se você está vendo isto, os avisos da Firma funcionam.", help="Texto do aviso."),
     abrir: str = typer.Option(None, "--abrir", help="Link aberto ao clicar (ex.: a URL de um PR)."),
+    persistente: bool = typer.Option(False, "--persistente", help="Fica na tela até você clicar, como PR pronto e estacionado."),
 ) -> None:
     """Mostra um aviso de teste no desktop, como os do turno."""
     import platform
 
     from firma import notificacao
 
-    if not notificacao.avisar("teste", texto, abrir=abrir, evento="fim"):
+    if not notificacao.avisar("teste", texto, abrir=abrir, evento="fim", fixo=persistente):
         typer.echo("Avisos desligados (FIRMA_NOTIFICAR=0) ou o sistema recusou o aviso.")
         raise typer.Exit(1)
     typer.echo(f"Aviso enviado ({platform.system()}). Se não apareceu:")
     typer.echo(" • Windows: veja o Não Perturbe e se as notificações do 'Windows PowerShell' estão ligadas;")
     typer.echo("   rode `$ExecutionContext.SessionState.LanguageMode` no PowerShell: precisa ser FullLanguage.")
-    typer.echo(" • macOS: libere as notificações do app do terminal (ou instale terminal-notifier).")
+    typer.echo(" • macOS: libere as notificações do app do terminal (ou instale terminal-notifier);")
+    typer.echo("   para ficar na tela, mude o estilo dele para 'Alertas' em Ajustes > Notificações.")
     typer.echo(" • Linux: instale notify-send (libnotify).")
 
 
