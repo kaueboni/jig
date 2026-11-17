@@ -29,6 +29,8 @@ PADRAO = {
         "permissao": "bypassPermissions",
         "rodadas": 3,
     },
+    # Avisos no desktop (veja notificacao.py). Eventos: pr, estacionado, quota, fim.
+    "notificacao": {"desktop": True, "eventos": ["pr", "estacionado", "quota", "fim"]},
 }
 
 # papel (como aparece no código) → seção no config.toml

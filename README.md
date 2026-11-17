@@ -96,6 +96,16 @@ fallback_model = "gemini-3.8-flash"
 
 O formato antigo (`[modelos]` com `trabalho` e `advisor`) continua funcionando: vira Claude com fallback para o Gemini.
 
+Avisos no desktop: a Firma mostra uma notificação do sistema quando um PR fica pronto, quando um PRD estaciona (clicar abre o INBOX), quando um provedor fica sem quota e no fim do turno. Não precisa de dependência nem de admin: no Windows usa o PowerShell, no macOS o `terminal-notifier` (se instalado) ou o `osascript`, no Linux o `notify-send`. Teste com `firma notificar`. Para escolher os eventos ou desligar:
+
+```toml
+[notificacao]
+desktop = true
+eventos = ["pr", "estacionado", "quota", "fim"]
+```
+
+`FIRMA_NOTIFICAR=0` no ambiente desliga tudo.
+
 Skills do projeto: prefira `.claude/skills/`, que o Claude e o OpenCode leem (`.opencode/skills/` só vale para os papéis no Gemini). Elas não precisam estar no git. Os agentes só enxergam as skills do projeto, nunca as globais da sua máquina.
 
 ## Desenvolvimento

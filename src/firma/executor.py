@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Awaitable, Callable
 
-from firma import gitops, handoff as handoffmod, prd as prdmod
+from firma import gitops, handoff as handoffmod, notificacao, prd as prdmod
 from firma.config import modelo_do_papel, SECOES_PAPEL
 from firma.estado import EstadoCorrompido, EstadoPrd
 from firma.registro import home_firma
@@ -212,6 +212,12 @@ class Turno:
     def partes(self) -> list[dict]:
         return self.cfg.get("partes") or []
 
+    def _avisar(self, evento: str, titulo: str, texto: str, abrir: str | None = None, urgente: bool = False) -> None:
+        notificacao.avisar(titulo, texto, abrir, urgente, cfg=self.cfg, evento=evento)
+
+    def _inbox_uri(self) -> str:
+        return (self.raiz / ".firma" / "INBOX.md").resolve().as_uri()
+
     def _teto_atingido(self) -> str | None:
         teto = float(self.cfg["quota"].get("teto_semanal", 0.6))
         if self.quota.rejeitado:
@@ -239,6 +245,7 @@ class Turno:
         if motivo and "anthropic" not in self.esgotados:
             self.esgotados.add("anthropic")
             self.registro(f"{motivo}: o Claude fica de fora pelo resto do turno")
+            self._avisar("quota", "Claude fora do turno", f"{motivo}; seguindo nos outros provedores")
         if motivo and self._sem_saida():
             raise Pausa(motivo)
         if not arquivo_trava().exists():
@@ -305,6 +312,7 @@ class Turno:
                         f"limite do provedor {provider} atingido em {papel}; alternando para {proximos[0][0]}/{proximos[0][1]}",
                         prd=prd_id, papel="firma",
                     )
+                    self._avisar("quota", f"{prd_id}: {provider} sem quota", f"{papel} segue em {proximos[0][0]}/{proximos[0][1]}")
                 trocou_de = provider
                 continue
             if r.erro:
@@ -386,6 +394,7 @@ class Turno:
             prdmod.mudar_status(caminho_prd, "estacionado")
             _inbox(self.raiz, p.id, str(e))
             self.registro(f"estacionado: {e}", prd=p.id, papel="firma")
+            self._avisar("estacionado", f"{p.id} estacionado", str(e), abrir=self._inbox_uri(), urgente=True)
             return "estacionado"
         base = self.cfg["projeto"].get("branch_principal") or "main"
         github = (self.cfg["projeto"].get("github") or "").strip()
@@ -442,9 +451,11 @@ class Turno:
                 gitops.atualizar_pr(wt, estado.pr, self._corpo_pr(p, estado, lista, "Todas as tarefas aprovadas. Pronto para a sua revisão."))
                 prdmod.mudar_status(caminho_prd, "pr-aberto")
                 log(f"pronto para revisão: {estado.pr}")
+                self._avisar("pr", f"{p.id} pronto para revisão", p.titulo, abrir=estado.pr or None)
                 return "pr-aberto"
             prdmod.mudar_status(caminho_prd, "estacionado")
             _inbox(self.raiz, p.id, f"Todas as tarefas prontas na branch `{branch}`, mas sem GitHub configurado não abri PR.")
+            self._avisar("pr", f"{p.id} pronto na branch", f"{p.titulo} · branch {branch} (sem PR)", abrir=self._inbox_uri())
             return "estacionado"
 
         except Pausa as e:
@@ -479,6 +490,8 @@ class Turno:
             except Exception:
                 pass
         log(f"estacionado: {motivo}")
+        primeira = next((l for l in motivo.splitlines() if l.strip()), motivo)
+        self._avisar("estacionado", f"{p.id} estacionado", primeira, abrir=self._inbox_uri(), urgente=True)
         return "estacionado"
 
     async def _fazer_tarefa(self, p, wt: Path, docs: str, tarefa, estado: EstadoPrd) -> None:
@@ -628,6 +641,7 @@ async def rodar_turno(
 
     quota = Quota()
     esgotados: set[str] = set()
+    cfg_aviso: dict | None = None  # o último config lido decide se o fim do turno avisa
     resumo: dict = {"pr-aberto": [], "estacionado": [], "pausa": "", "pulados": []}
     feitos = 0
     try:
@@ -639,6 +653,7 @@ async def rodar_turno(
                 registro(f"projeto {proj['nome']} sem .firma/config.toml, pulado")
                 continue
             cfg = config.carregar(raiz)
+            cfg_aviso = cfg
             turno = Turno(raiz, cfg, registro, quota, rodar_sessao, sem_pr, esgotados)
             backlog = raiz / ".firma" / "backlog"
             for caminho in fila(raiz):
@@ -674,3 +689,11 @@ async def rodar_turno(
             + f" · quota semana {_pct(quota.semanal)}"
             + (f" · sem quota: {', '.join(sorted(esgotados))}" if esgotados else "")
         )
+        if feitos or resumo["pausa"] or resumo.get("erro"):  # turno que não fez nada não incomoda
+            partes = [f"{len(resumo['pr-aberto'])} PR(s)", f"{len(resumo['estacionado'])} estacionado(s)"]
+            if resumo["pausa"]:
+                partes.append(f"parou: {resumo['pausa']}")
+            if resumo.get("erro"):
+                partes.append(f"erro: {resumo['erro']}")
+            notificacao.avisar("Fim do turno", " · ".join(partes), urgente=bool(resumo.get("erro")),
+                               cfg=cfg_aviso, evento="fim")

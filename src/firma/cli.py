@@ -377,6 +377,26 @@ def status() -> None:
 
 
 @app.command()
+def notificar(
+    texto: str = typer.Argument("Se você está vendo isto, os avisos da Firma funcionam.", help="Texto do aviso."),
+    abrir: str = typer.Option(None, "--abrir", help="Link aberto ao clicar (ex.: a URL de um PR)."),
+) -> None:
+    """Mostra um aviso de teste no desktop, como os do turno."""
+    import platform
+
+    from firma import notificacao
+
+    if not notificacao.avisar("teste", texto, abrir=abrir, evento="fim"):
+        typer.echo("Avisos desligados (FIRMA_NOTIFICAR=0) ou o sistema recusou o aviso.")
+        raise typer.Exit(1)
+    typer.echo(f"Aviso enviado ({platform.system()}). Se não apareceu:")
+    typer.echo(" • Windows: veja o Não Perturbe e se as notificações do 'Windows PowerShell' estão ligadas;")
+    typer.echo("   rode `$ExecutionContext.SessionState.LanguageMode` no PowerShell: precisa ser FullLanguage.")
+    typer.echo(" • macOS: libere as notificações do app do terminal (ou instale terminal-notifier).")
+    typer.echo(" • Linux: instale notify-send (libnotify).")
+
+
+@app.command()
 def parar() -> None:
     """Pede para o turno parar na próxima fronteira de tarefa (depois do commit)."""
     from firma import executor
