@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 import anyio
 import typer
@@ -420,3 +421,37 @@ def assistir() -> None:
             typer.echo(linha)
     except KeyboardInterrupt:
         pass
+
+
+@app.command()
+def responder(
+    alvo: str = typer.Argument(..., help="O PRD estacionado: PRD-003 ou projeto/PRD-003."),
+    texto: str = typer.Argument("", help="Sua orientação (para as ações que pedem texto)."),
+    acao: str = typer.Option(None, "--acao", "-a", help="orientar, aprovar, pular ou retomar (padrão: a sugerida)."),
+    projeto: str = typer.Option(None, "--projeto", "-p", help="Projeto, quando o id existe em mais de um."),
+) -> None:
+    """Responde à pendência de um PRD estacionado; ele volta para o topo da fila."""
+    from jig import hitl
+    from jig.eventos import Registro
+
+    try:
+        local = hitl.localizar(alvo, projeto, cwd=Path.cwd())
+        if acao is None and not texto:  # sem nada: mostra a pendência
+            from jig.estado import EstadoPrd
+
+            pend = EstadoPrd.carregar(local.raiz, local.prd_id).pendencia
+            if not pend:
+                typer.echo(f"{local.projeto}/{local.prd_id} não está esperando resposta.")
+                raise typer.Exit(1)
+            typer.echo(f"{local.projeto}/{local.prd_id} · {pend['rotulo']}\n\n{pend['pergunta']}\n\n{pend['contexto']}\n")
+            for a in pend["acoes"]:
+                marca = " (sugerida)" if a["id"] == pend.get("sugestao") else ""
+                typer.echo(f"  --acao {a['id']}{marca}: {a['rotulo']}. {a['descricao']}")
+                if a.get("sugerido"):
+                    typer.echo(f"      sugestão do advisor: {a['sugerido']}")
+            return
+        r = hitl.responder(local, acao, texto, registro=Registro(mostrar=None))
+    except hitl.RespostaInvalida as e:
+        typer.echo(f"Erro: {e}", err=True)
+        raise typer.Exit(1)
+    typer.echo(f"{local.projeto}/{local.prd_id}: {r['rotulo']}. Voltou para o topo da fila; o próximo `jig run` continua dele.")

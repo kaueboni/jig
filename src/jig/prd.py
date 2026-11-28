@@ -244,3 +244,16 @@ def mudar_status(caminho: Path, novo: str) -> None:
     if n == 0:
         cabecalho += f"\nstatus: {novo}"
     caminho.write_text(f"---\n{cabecalho}\n---\n{texto[m.end():]}", encoding="utf-8")
+
+
+def mudar_campo(caminho: Path, campo: str, valor) -> None:
+    """Grava `campo: valor` no cabeçalho do PRD (cria se não existir; None remove)."""
+    texto = caminho.read_text(encoding="utf-8-sig")
+    m = _FRONTMATTER.match(texto)
+    if not m:
+        raise ValueError("o PRD não começa com o cabeçalho entre linhas ---")
+    padrao = rf"(?m)^{re.escape(campo)}:.*(\n|$)"
+    cabecalho = re.sub(padrao, "", m.group(1)).rstrip("\n")
+    if valor is not None:
+        cabecalho += f"\n{campo}: {valor}"
+    caminho.write_text(f"---\n{cabecalho}\n---\n{texto[m.end():]}", encoding="utf-8")

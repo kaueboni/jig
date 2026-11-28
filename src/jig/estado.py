@@ -37,6 +37,11 @@ class EstadoPrd:
     ultimo_retorno: str | None = None
     historico_rodadas: list[str] = field(default_factory=list)
     provedores_esgotados: list[str] = field(default_factory=list)
+    # a pessoa no circuito (hitl.py)
+    pendencia: dict | None = None  # o que o PRD estacionado pergunta
+    resposta: dict | None = None  # resposta ainda não consumida pelo executor
+    respostas: list[dict] = field(default_factory=list)  # histórico
+    puladas: list[str] = field(default_factory=list)  # tarefas que a pessoa mandou pular
 
     @staticmethod
     def caminho(raiz: Path, prd_id: str) -> Path:

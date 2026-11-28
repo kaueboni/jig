@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Awaitable, Callable
 
-from jig import gitops, handoff as handoffmod, notificacao, prd as prdmod
+from jig import gitops, handoff as handoffmod, hitl, notificacao, prd as prdmod
 from jig.config import modelo_do_papel, SECOES_PAPEL
 from jig.estado import EstadoCorrompido, EstadoPrd
 from jig.registro import home_jig
@@ -37,6 +37,10 @@ LEITURA = ["Read", "Grep", "Glob", "Skill"]
 ESCRITA = ["Write", "Edit"]
 TAREFA = re.compile(r"^\s*-\s*\[( |x|X)\]\s*(T\d+)\s*[:.)\-–—]\s*(.+?)\s*$", re.MULTILINE)
 VEREDITO = re.compile(r"\bVEREDITO\**\s*:\s*\**\s*(APROVADO|REPROVADO)\b", re.IGNORECASE)
+PERGUNTA_SUGESTAO = (
+    "Se reprovar ou bloquear, o dono do projeto vai decidir: antes do fim, escreva uma linha `PERGUNTA:` com a decisão "
+    "que só ele pode tomar, numa frase só, e uma linha `SUGESTAO:` com a resposta que você recomenda."
+)
 SKILLS = (
     "Antes de começar, veja as skills do projeto (ferramenta Skill) e as instruções em CLAUDE.md/AGENTS.md, "
     "se existirem, e siga-as."
@@ -108,12 +112,23 @@ def _prompt_correcao_spec(docs: str, parecer: str) -> str:
 {parecer}"""
 
 
+def _prompt_resposta_spec(docs: str, resposta: dict) -> str:
+    return f"""O dono do projeto respondeu à dúvida que travou a spec. A resposta dele vale como parte do PRD e tem prioridade sobre o parecer anterior do advisor.
+
+Pergunta: {resposta.get("pergunta", "")}
+Resposta: {resposta["texto"]}
+
+Atualize `{docs}/spec.md` e `{docs}/plano.md` (mantendo o formato `- [ ] T1: título` no plano) para seguir essa resposta."""
+
+
 def _prompt_revisao_spec(prd_texto: str, docs: str) -> str:
     return f"""Você é o advisor do Jig e decide em nome do dono do projeto. Revise `{docs}/spec.md` e `{docs}/plano.md` contra o PRD abaixo e o código. Você só lê: não edita arquivos nem roda comandos.
 
 {SKILLS}
 
 Aprove se a spec é viável neste código, cobre todos os critérios de aceite e respeita o "Fora de escopo" e os "Limites do advisor". Se reprovar, liste só os problemas que impedem a implementação, cada um com a correção.
+
+{PERGUNTA_SUGESTAO}
 
 Termine com uma linha exatamente assim: VEREDITO: APROVADO ou VEREDITO: REPROVADO
 
@@ -157,6 +172,8 @@ def _prompt_diagnostico(tarefa: tuple[str, str, bool], docs: str, historico: lis
     pareceres = "\n\n---\n\n".join(historico)
     return f"""Você é o advisor do Jig. A tarefa {tid} ("{titulo}") de `{docs}/plano.md` foi recusada em todas as rodadas. Leia os pareceres abaixo e o código atual na worktree (só leitura), e diga em até 10 linhas: a causa raiz e a correção que o developer deve fazer. Se a tarefa for impossível sem algo que você não pode decidir (mudança irreversível, dependência nova, algo fora do PRD), comece a resposta com "BLOQUEIO:" e explique.
 
+{PERGUNTA_SUGESTAO}
+
 {SKILLS}
 
 Pareceres:
@@ -182,7 +199,11 @@ class Pausa(Exception):
 
 
 class Estacionar(Exception):
-    """A feature não pode seguir sem a pessoa: vai para o INBOX."""
+    """A feature não pode seguir sem a pessoa: vai para o INBOX, com a pendência tipada (hitl.py)."""
+
+    def __init__(self, motivo: str, pendencia: dict | None = None):
+        super().__init__(motivo)
+        self.pendencia = pendencia
 
 
 @dataclass
@@ -367,7 +388,10 @@ class Turno:
         )
 
     def _corpo_pr(self, p: prdmod.Prd, estado: EstadoPrd, lista: list[tuple[str, str, bool]], nota: str = "") -> str:
-        itens = "\n".join(f"- [{'x' if t in estado.feitas else ' '}] {t}: {titulo}" for t, titulo, _ in lista)
+        itens = "\n".join(
+            f"- [{'x' if t in estado.feitas else ' '}] {t}: {titulo}" + (" (pulada por você)" if t in estado.puladas else "")
+            for t, titulo, _ in lista
+        )
         decisoes = "\n".join(f"- {d}" for d in estado.decisoes) or "- nenhuma"
         corpo = (
             f"PR aberto pelo **Jig** a partir do {p.id}. Spec, plano e PRD em `docs/jig/{p.id}/`.\n\n"
@@ -411,7 +435,20 @@ class Turno:
 
     async def _fase_spec(self, p, wt, docs, estado, prd_texto, log) -> list[tuple[str, str, bool]]:
         lista = tarefas(_ler(wt / docs / "plano.md"))
-        if lista and (wt / docs / "spec.md").exists():
+        resposta = estado.resposta if (estado.resposta or {}).get("alvo") == "spec" else None
+        if resposta:
+            estado.resposta = None
+            estado.salvar(self.raiz, p.id)
+        if resposta and resposta["acao"] == "aprovar" and lista:
+            log("spec aprovada por você, sem nova revisão", "jig")
+            estado.decisoes.append("spec aprovada por você, apesar do parecer do advisor")
+            _anotar(wt / docs / "decisoes.md", "Spec aprovada pelo dono do projeto", resposta.get("texto") or "Aprovada como está.")
+            return lista
+        if resposta and resposta["acao"] == "orientar" and lista:
+            log("refazendo a spec com a sua resposta", "tech-lead")
+            _anotar(wt / docs / "decisoes.md", "Resposta do dono do projeto", resposta["texto"])
+            lista = await self._techlead(p, wt, docs, estado, _prompt_resposta_spec(docs, resposta), rotulo="sua resposta")
+        elif lista and (wt / docs / "spec.md").exists():
             log("reaproveitando spec e plano da tentativa anterior", "tech-lead")
         else:
             lista = await self._techlead(p, wt, docs, estado, _prompt_techlead(prd_texto, docs, self.partes), rotulo="spec")
@@ -435,7 +472,8 @@ class Turno:
             if not veredito(rev.texto):
                 _anotar(wt / docs / "decisoes.md", "Segunda revisão da spec (reprovada)", rev.texto)
                 raise Estacionar(
-                    "O advisor reprovou a spec mesmo após a correção do tech-lead.\n\nParecer:\n" + rev.texto.strip()[:2000]
+                    "O advisor reprovou a spec mesmo após a correção do tech-lead.\n\nParecer:\n" + rev.texto.strip()[:2000],
+                    hitl.spec_reprovada(rev.texto),
                 )
         estado.decisoes.append("spec e plano aprovados pelo advisor")
         _anotar(wt / docs / "decisoes.md", "Revisão da spec (aprovada)", rev.texto)
@@ -448,7 +486,7 @@ class Turno:
         except EstadoCorrompido as e:
             prdmod.mudar_status(caminho_prd, "estacionado")
             _inbox(self.raiz, p.id, str(e))
-            self.registro(f"estacionado: {e}", prd=p.id, papel="jig", tipo="estacionado", pendencia={"motivo": str(e)})
+            self.registro(f"estacionado: {e}", prd=p.id, papel="jig", tipo="estacionado", pendencia=hitl.erro(str(e)))
             self._avisar("estacionado", f"{p.id} estacionado", str(e), abrir=self._inbox_uri(), urgente=True)
             return "estacionado"
         base = self.cfg["projeto"].get("branch_principal") or "main"
@@ -469,7 +507,7 @@ class Turno:
                 log("ambientes ligados do repositório principal: " + ", ".join(ligados))
             self._ctx = _Contexto(p.id, branch, wt, docs, estado)
             (wt / docs).mkdir(parents=True, exist_ok=True)
-            (wt / docs / "prd.md").write_text(caminho_prd.read_text(encoding="utf-8-sig"), encoding="utf-8")
+            (wt / docs / "prd.md").write_text(caminho_prd.read_text(encoding="utf-8-sig") + _respostas_no_prd(estado), encoding="utf-8")
             prd_texto = (wt / docs / "prd.md").read_text(encoding="utf-8")
 
             if estado.fase == "spec":
@@ -484,9 +522,20 @@ class Turno:
                     estado.salvar(self.raiz, p.id)
 
             lista = tarefas(_ler(wt / docs / "plano.md"))
+            if (estado.resposta or {}).get("acao") == "pular":
+                alvo = estado.resposta["alvo"]
+                estado.puladas.append(alvo)
+                estado.resposta = None
+                if estado.tarefa_ativa == alvo:
+                    estado.limpar_tarefa()
+                estado.salvar(self.raiz, p.id)
+                log(f"{alvo} pulada por você")
+            elif (estado.resposta or {}).get("acao") == "retomar":
+                estado.resposta = None
+                estado.salvar(self.raiz, p.id)
             for tarefa in lista:
                 tid, titulo, _ = tarefa
-                if tid in estado.feitas:
+                if tid in estado.feitas or tid in estado.puladas:
                     continue
                 log(f"{tid}: {titulo}")
                 await self._fazer_tarefa(p, wt, docs, tarefa, estado)
@@ -503,6 +552,10 @@ class Turno:
             estado.fase = "fim"
             estado.salvar(self.raiz, p.id)
             if usar_pr:
+                if not estado.pr:  # o GitHub foi configurado depois (pendência sem-github)
+                    gitops.push(wt, branch)
+                    estado.pr = gitops.criar_pr(wt, base, branch, f"{p.id}: {p.titulo}", self._corpo_pr(p, estado, lista))
+                    estado.salvar(self.raiz, p.id)
                 gitops.atualizar_pr(wt, estado.pr, self._corpo_pr(p, estado, lista, "Todas as tarefas aprovadas. Pronto para a sua revisão."))
                 prdmod.mudar_status(caminho_prd, "pr-aberto")
                 self.registro(f"pronto para revisão: {estado.pr}", prd=p.id, papel="jig", tipo="pr_pronto", url=estado.pr)
@@ -510,6 +563,10 @@ class Turno:
                 return "pr-aberto"
             prdmod.mudar_status(caminho_prd, "estacionado")
             _inbox(self.raiz, p.id, f"Todas as tarefas prontas na branch `{branch}`, mas sem GitHub configurado não abri PR.")
+            estado.pendencia = hitl.sem_github(branch)
+            estado.salvar(self.raiz, p.id)
+            self.registro(f"estacionado: pronto na branch {branch}, sem GitHub", prd=p.id, papel="jig", tipo="estacionado",
+                          pendencia=estado.pendencia)
             self._avisar("pr", f"{p.id} pronto na branch", f"{p.titulo} · branch {branch} (sem PR)", abrir=self._inbox_uri())
             return "estacionado"
 
@@ -519,7 +576,7 @@ class Turno:
             log(f"pausado: {e}")
             raise
         except (Estacionar, gitops.ErroGit) as e:
-            return self._estacionar(p, caminho_prd, estado, wt, usar_pr, lista, str(e), log)
+            return self._estacionar(p, caminho_prd, estado, wt, usar_pr, lista, str(e), log, getattr(e, "pendencia", None))
         except Exception as e:  # erro inesperado: não derruba o turno, estaciona com o detalhe
             detalhe = traceback.format_exc()
             self.registro(f"erro inesperado: {type(e).__name__}: {e}", prd=p.id, papel="jig", traceback=detalhe)
@@ -535,7 +592,10 @@ class Turno:
         finally:
             self._ctx = None
 
-    def _estacionar(self, p, caminho_prd, estado, wt, usar_pr, lista, motivo, log) -> str:
+    def _estacionar(self, p, caminho_prd, estado, wt, usar_pr, lista, motivo, log, pendencia: dict | None = None) -> str:
+        onde = {"fase": estado.fase, "tarefa": estado.tarefa_ativa or ("spec" if estado.fase == "spec" else ""),
+                "rodada": estado.rodada_atual if estado.tarefa_ativa else None}
+        estado.pendencia = pendencia or hitl.erro(motivo, onde)
         estado.salvar(self.raiz, p.id)
         prdmod.mudar_status(caminho_prd, "estacionado")
         _inbox(self.raiz, p.id, motivo)
@@ -544,7 +604,7 @@ class Turno:
                 gitops.atualizar_pr(wt, estado.pr, self._corpo_pr(p, estado, lista, f"Estacionado: {motivo}"))
             except Exception:
                 pass
-        self.registro(f"estacionado: {motivo}", prd=p.id, papel="jig", tipo="estacionado", pendencia={"motivo": motivo})
+        self.registro(f"estacionado: {motivo}", prd=p.id, papel="jig", tipo="estacionado", pendencia=estado.pendencia)
         primeira = next((l for l in motivo.splitlines() if l.strip()), motivo)
         self._avisar("estacionado", f"{p.id} estacionado", primeira, abrir=self._inbox_uri(), urgente=True)
         return "estacionado"
@@ -558,6 +618,15 @@ class Turno:
             estado.tarefa_ativa = tid
         if self._ctx:
             self._ctx.tarefa = (tid, tarefa[1])
+        resposta = estado.resposta if (estado.resposta or {}).get("alvo") == tid else None
+        if resposta and resposta["acao"] == "orientar":
+            # as rodadas recomeçam do zero, com a orientação da pessoa
+            estado.rodada_atual, estado.historico_rodadas = 1, []
+            estado.ultimo_retorno = f"Orientação do dono do projeto (siga à risca; vale mais que os pareceres anteriores):\n{resposta['texto']}"
+            estado.resposta = None
+            estado.salvar(self.raiz, p.id)
+            _anotar(wt / docs / "decisoes.md", f"Sua orientação na {tid}", resposta["texto"])
+            self.registro(f"{tid}: recomeçando com a sua orientação", prd=p.id, papel="jig")
         retorno = estado.ultimo_retorno
         historico = list(estado.historico_rodadas)
         handoff_pendente = "retomando uma tarefa interrompida" if retomada and gitops.tem_mudancas_codigo(wt, docs) else None
@@ -570,6 +639,7 @@ class Turno:
 
         rodada = max(1, estado.rodada_atual)
         diag_pendente: str | None = None
+        diag_texto = ""
         while rodada <= rodadas + 1:  # a última só acontece depois do diagnóstico do advisor
             guardar(rodada)
             if rodada == rodadas + 1 and not (retorno or "").startswith("Diagnóstico do advisor"):
@@ -577,10 +647,11 @@ class Turno:
                 if diag.texto.strip().upper().startswith("BLOQUEIO"):
                     self._veredito("advisor", diag, None, tid, p.id)
                     _anotar(wt / docs / "decisoes.md", f"Diagnóstico da {tid}", diag.texto)
-                    raise Estacionar(f"{tid}: {diag.texto.strip()[:600]}")
+                    raise Estacionar(f"{tid}: {diag.texto.strip()[:600]}",
+                                     hitl.tarefa_bloqueada(tid, tarefa[1], diag.texto, rodadas, bloqueio=True))
                 estado.decisoes.append(f"{tid}: última rodada com o diagnóstico do advisor")
                 retorno = f"Diagnóstico do advisor (última chance):\n{diag.texto}"
-                diag_pendente = diag.texto  # anotado em decisoes.md só depois do developer
+                diag_pendente = diag_texto = diag.texto  # anotado em decisoes.md só depois do developer
                 guardar(rodada)
 
             dev = await self.sessao(
@@ -631,10 +702,18 @@ class Turno:
             rodada += 1
 
         guardar(rodada)
-        raise Estacionar(f"{tid} reprovada em todas as rodadas, inclusive depois do diagnóstico do advisor")
+        parecer = (historico[-1] if historico else "") + (f"\n\nDiagnóstico do advisor:\n{diag_texto}" if diag_texto else "")
+        raise Estacionar(f"{tid} reprovada em todas as rodadas, inclusive depois do diagnóstico do advisor",
+                         hitl.tarefa_bloqueada(tid, tarefa[1], parecer, rodadas, bloqueio=False))
 
 
 # ---------------------------------------------------------------- auxiliares
+
+
+def _respostas_no_prd(estado: EstadoPrd) -> str:
+    """As respostas do dono do projeto entram no PRD que os agentes leem."""
+    linhas = [f"- {r['alvo']}: {r.get('pergunta') or r['rotulo']} → {r['texto']}" for r in estado.respostas if r.get("texto")]
+    return "\n\n## Decisões do dono do projeto\n\n" + "\n".join(linhas) + "\n" if linhas else ""
 
 
 def novo_id_sessao() -> str:

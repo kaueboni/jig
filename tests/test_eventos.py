@@ -68,7 +68,8 @@ def test_estacionado_e_erro_de_sessao(projeto):
     fim = _tipo(eventos, "sessao_fim")[0]
     assert fim["resultado"] == "erro" and fim["erro"] == "credencial expirada"
     est = _tipo(eventos, "estacionado")[0]
-    assert "credencial expirada" in est["pendencia"]["motivo"] and est["projeto"] == "app"
+    assert est["pendencia"]["tipo"] == "erro" and "credencial expirada" in est["pendencia"]["parecer"]
+    assert est["projeto"] == "app" and est["pendencia"]["sugestao"] == "retomar"
 
 
 def test_tokens_do_agent_sdk_separados():
