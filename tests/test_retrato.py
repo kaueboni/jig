@@ -1,0 +1,141 @@
+"""O retrato do painel e os endpoints de leitura (tokens, agentes, regras, memória)."""
+
+import anyio
+from typer.testing import CliRunner
+
+from jig import camadas, eventos, executor, retrato, regras
+from jig.cli import app
+from jig.runtime.base import Resposta
+
+from test_executor import Roteiro, _git, projeto  # noqa: F401
+from test_hitl import Bloqueia
+from test_prd import PRONTO
+
+
+def _rodar_com_log(roteiro, **kw):
+    """Roda o turno gravando o log de verdade em ~/.jig/logs (o retrato lê de lá)."""
+    reg = eventos.Registro(mostrar=None)
+    return anyio.run(lambda: executor.rodar_turno(roteiro, reg, sem_pr=True, **kw))
+
+
+class ComModelo(Roteiro):
+    async def __call__(self, pedido, quota):
+        r = await super().__call__(pedido, quota)
+        r.tokens, r.tokens_entrada, r.tokens_cache, r.tokens_saida = 1000, 600, 300, 100
+        r.modelo = "claude-opus-5-5" if pedido.papel in ("tech-lead", "advisor") else "claude-sonnet-5-5"
+        return r
+
+
+def _prd(dados, key):
+    return next(p for p in dados["prds"] if p["key"] == key)
+
+
+def test_retrato_com_cascata_tokens_e_inbox(projeto):
+    _rodar_com_log(ComModelo(auditor=["falta teste\nVEREDITO: REPROVADO", "VEREDITO: APROVADO"]))
+    dados = retrato.retrato()
+    assert dados["turno"]["estado"] == "parado"
+    assert [p["nome"] for p in dados["projetos"]] == ["app"]
+    p = _prd(dados, "app/PRD-001")
+    assert p["status"] == "espera" and p["pendencia"]["tipo"] == "sem-github"
+    assert [t["id"] for t in p["tarefas"]] == ["T1", "T2"] and all(t["feita"] for t in p["tarefas"])
+    nomes = [(s["nome"], s["sub"]) for s in p["spans"]]
+    assert nomes[:4] == [("spec", ""), ("advisor", "revisão"), ("T1", ""), ("T1", "auditor")]
+    dev1 = next(s for s in p["spans"] if s["nome"] == "T1" and s["papel"] == "developer")
+    assert dev1["res"] == "falhou" and dev1["harness"] == "claude-code" and dev1["modelo"] == "claude-sonnet-5-5"
+    assert any(s["nome"] == "T1" and s["sub"] == "r2" and s["res"] == "ok" for s in p["spans"])
+    assert p["spans"][-1]["res"] == "espera" and p["spans"][-1]["fim"] is None
+    # tokens por harness · modelo, sem somar modelos diferentes
+    assert {(t["harness"], t["modelo"]) for t in p["tokens"]} == {("claude-code", "claude-opus-5-5"), ("claude-code", "claude-sonnet-5-5")}
+    opus = next(t for t in p["tokens"] if t["modelo"] == "claude-opus-5-5")
+    assert (opus["sessoes"], opus["entrada"], opus["cache"], opus["saida"], opus["total"]) == (2, 1200, 600, 200, 2000)
+    assert p["rodadas_extras"] == 1
+    assert p["harness"]["developer"] == {"harness": "claude-code", "modelo": "claude-sonnet-5-5", "trocado": False,
+                                         "outro": "opencode", "pode_trocar": True}
+    assert {i["tipo"] for i in dados["inbox"]} == {"fim", "pend"} and dados["projetos"][0]["pendencias"] == 1
+
+
+def test_inbox_junta_projetos_e_marca_visto(projeto, tmp_path):
+    _rodar_com_log(Bloqueia())
+    # segundo projeto com o mesmo PRD-001
+    outro = tmp_path / "loja"
+    outro.mkdir()
+    _git(outro, "init", "-q", "-b", "main")
+    _git(outro, "config", "user.email", "t@t")
+    _git(outro, "config", "user.name", "t")
+    (outro / "a.txt").write_text("a")
+    _git(outro, "add", ".")
+    _git(outro, "commit", "-qm", "x")
+    from jig import registro, projeto as projmod
+    d = projmod.detectar(outro)
+    projmod.criar_pasta(d)
+    registro.registrar(outro, "loja")
+    (outro / ".jig" / "backlog" / "PRD-001-x.md").write_text(PRONTO.replace("status: rascunho", "status: pr-aberto"), encoding="utf-8")
+    dados = retrato.retrato()
+    assert {p["key"] for p in dados["prds"]} == {"app/PRD-001", "loja/PRD-001"}
+    tipos = {(i["tipo"], i.get("prd")) for i in dados["inbox"]}
+    assert ("pend", "app/PRD-001") in tipos and ("pr", "loja/PRD-001") in tipos
+    retrato.marcar_visto(["pr:loja/PRD-001"])
+    assert ("pr", "loja/PRD-001") not in {(i["tipo"], i.get("prd")) for i in retrato.retrato()["inbox"]}
+
+
+def test_tokens_por_harness_modelo_e_projeto(projeto):
+    _rodar_com_log(ComModelo())
+    t = retrato.tokens(7)
+    assert len(t["dias"]) == 7 and "total_geral" not in t
+    linhas = {(x["harness"], x["modelo"]): x for x in t["por_modelo"]}
+    assert set(linhas) == {("claude-code", "claude-opus-5-5"), ("claude-code", "claude-sonnet-5-5")}
+    sonnet = linhas[("claude-code", "claude-sonnet-5-5")]
+    assert sonnet["sessoes"] == 4 and sonnet["total"] == 4000 and sonnet["serie"][-1] == 4000
+    assert all(x["projeto"] == "app" for x in t["por_projeto"])
+    # bate com os eventos sessao_fim
+    fins = [e for e in retrato.eventos() if e.get("tipo") == "sessao_fim"]
+    assert sum(e["tokens"] for e in fins if e["modelo"] == "claude-sonnet-5-5") == sonnet["total"]
+
+
+def test_agentes_mostra_o_prompt_identico_ao_do_executor(projeto):
+    roteiro = Roteiro()
+    _rodar_com_log(roteiro)
+    aud = [p for p in roteiro.pedidos if p.papel == "auditor"][-1]
+    dados = retrato.agentes("app")
+    papel = dados["papeis"]["auditor"]
+    assert [c["chave"] for c in papel["camadas"]] == ["processo", "globais", "projeto", "regras", "memoria", "tarefa"]
+    tarefa = aud.prompt.split("## Tarefa\n\n", 1)[1].rstrip("\n")
+    assert papel["prompt"].replace(camadas.MARCADOR_TAREFA, tarefa) == aud.prompt
+    assert "## Memória" in papel["prompt"] and "Comandos" in papel["prompt"]
+    assert papel["harness"] == "claude-code" and papel["fallback"]["harness"] == "opencode"
+
+
+def test_regras_e_memoria(projeto):
+    _rodar_com_log(Roteiro())
+    p = regras.registrar_proposta(projeto, "Use centavos.", ["developer"], "resposta ao PRD-001 (T1)", prd="PRD-001")
+    dados = retrato.lista_regras()
+    assert dados["propostas"][0]["id"] == p.id and dados["propostas"][0]["proj"] == "app"
+    assert any(i["tipo"] == "regra" for i in retrato.retrato()["inbox"])
+    regras.aprovar(projeto, p.id)
+    dados = retrato.lista_regras()
+    assert dados["propostas"] == [] and dados["ativas"][0]["sessoes"] == 0
+    mem = retrato.lista_memoria("app")
+    assert [x["id"] for x in mem["paginas"]] == ["arquitetura", "decisoes", "comandos", "armadilhas"]
+    comandos = next(x for x in mem["paginas"] if x["id"] == "comandos")
+    assert comandos["linhas"] >= 1 and comandos["gatilho"] == "todas as sessões" and comandos["caminho"].endswith("comandos.md")
+
+
+def test_logs_da_sessao_e_ler_desde(projeto):
+    _rodar_com_log(Roteiro())
+    evs = retrato.eventos()
+    sid = next(e["sessao"] for e in evs if e.get("tipo") == "sessao_inicio" and e["papel"] == "developer")
+    linhas = retrato.logs_da_sessao(sid)
+    tipos = [l["tipo"] for l in linhas]
+    assert tipos[0] == "sessao_inicio" and "sessao_fim" in tipos and tipos[-1] in ("sessao_fim", "verificacao", "veredito")
+    nome, pos, novos = eventos.ler_desde(None, 0)
+    assert novos and pos > 0
+    assert eventos.ler_desde(nome, pos)[2] == []
+    assert eventos.ler_desde("../../segredo.txt", 0)[2] == []
+
+
+def test_espera_fecha_quando_voce_responde(projeto):
+    _rodar_com_log(Bloqueia())
+    CliRunner().invoke(app, ["responder", "PRD-001", "--acao", "pular"])
+    p = _prd(retrato.retrato(), "app/PRD-001")
+    espera = next(s for s in p["spans"] if s["res"] == "espera")
+    assert espera["fim"] is not None and p["status"] == "fila"
