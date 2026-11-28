@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Awaitable, Callable
 
-from jig import camadas, gitops, handoff as handoffmod, hitl, notificacao, prd as prdmod, regras as regrasmod
+from jig import camadas, gitops, handoff as handoffmod, hitl, memoria, notificacao, prd as prdmod, regras as regrasmod
 from jig.config import modelo_do_papel, SECOES_PAPEL
 from jig.estado import EstadoCorrompido, EstadoPrd
 from jig.registro import home_jig
@@ -299,21 +299,27 @@ class Turno:
             elif com_handoff:
                 texto += "\n\n" + self._handoff(com_handoff)
             regras = regrasmod.para_prompt(self.raiz, papel)
-            _, texto = camadas.montar(papel, self.raiz, texto, regras)
+            sid = novo_id_sessao()
+            mem = self._memoria(papel, prd_id, tarefa)
+            _, texto = camadas.montar(papel, self.raiz, texto, regras, mem.texto)
             pedido = Pedido(
                 papel, texto, wt, prd_id,
                 resume=resume,
                 provider=provider, modelo=modelo or None,
                 permissao=self.cfg["execucao"].get("permissao", "bypassPermissions"),
-                projeto=self.projeto, sessao=novo_id_sessao(),
+                projeto=self.projeto, sessao=sid,
+                observar=lambda d, sid=sid: memoria.checkpoint(
+                    self.raiz, prd_id, {"tipo": "ferramenta", "sessao": sid, "papel": papel, "tarefa": tarefa, **d}),
                 **kw,
             )
             self.registro(
                 f"começou · {pedido.harness} · {modelo or 'modelo do Claude Code'}" + (f" · {rotulo}" if rotulo else ""),
                 prd=prd_id, papel=papel, tipo="sessao_inicio", sessao=pedido.sessao, harness=pedido.harness,
-                modelo=modelo or "", tarefa=tarefa, rodada=rodada, rotulo=rotulo, handoff=None, memoria_tokens=0,
+                modelo=modelo or "", tarefa=tarefa, rodada=rodada, rotulo=rotulo, handoff=mem.handoff, memoria_tokens=mem.tokens,
                 regras=[x["id"] for x in regras],
             )
+            for linha in mem.descricao():
+                self.registro(linha, prd=prd_id, papel=papel, sessao=sid, tipo="memoria")
             semanal_antes = self.quota.semanal
             r = await self.rodar_sessao(pedido, self.quota)
             r.sessao = pedido.sessao
@@ -338,8 +344,60 @@ class Turno:
                     causa += f" [{r.tipo_erro}]"
                 raise Estacionar(causa)
             estado.guardar_sessao(papel, provider, modelo, r.session_id)
+            self._guardar_resumo(papel, r, estado, prd_id, tarefa, rodada, pedido.harness)
             return r
         raise Pausa(f"limite de quota atingido ({papel} sem provedor disponível)")
+
+    def _memoria(self, papel: str, prd_id: str, tarefa: str) -> memoria.Resumo:
+        """O resumo do início da sessão (handoff aberto + páginas que interessam à tarefa)."""
+        arquivos: list[str] = []
+        if self._ctx is not None and tarefa.startswith("T"):
+            arquivos = memoria.arquivos_da_tarefa(_ler(self._ctx.wt / self._ctx.docs / "plano.md"), tarefa)
+        try:
+            return memoria.resumo(self.raiz, papel, prd_id, tarefa, arquivos)
+        except Exception as e:  # a memória nunca derruba uma sessão
+            self.registro(f"memória indisponível: {e}", prd=prd_id, papel="jig")
+            return memoria.Resumo()
+
+    def _guardar_resumo(self, papel, r: Resposta, estado: EstadoPrd, prd_id: str, tarefa: str, rodada, harness: str) -> None:
+        if papel not in ("developer", "tech-lead"):
+            return
+        res = memoria.extrair_resumo(r.texto)
+        if not res:
+            return
+        estado.resumos = (estado.resumos + [{**res, "papel": papel, "tarefa": tarefa, "rodada": rodada, "sessao": r.sessao,
+                                              "harness": harness, "em": datetime.now().isoformat(timespec="seconds")}])[-20:]
+        if papel == "tech-lead" and res.get("aprendi"):
+            for item in re.split(r"\s*;\s+", res["aprendi"]):
+                memoria.anotar_aprendizado(self.raiz, item, prd_id)
+
+    def _falhou(self, estado: EstadoPrd, wt: Path, docs: str, tid: str, rodada: int, erro: str, prd_id: str, sessao: str) -> None:
+        """Rodada que falhou: entra no estado (para o handoff) e fica esperando a próxima passar (armadilha)."""
+        erro = erro.strip()
+        estado.falhas = (estado.falhas + [{"tarefa": tid, "rodada": rodada, "erro": erro[:300], "sessao": sessao}])[-30:]
+        arquivos = [a for a in gitops.arquivos_alterados(wt) if not a.startswith(docs)]
+        if arquivos:
+            estado.falha_pendente = {"tarefa": tid, "rodada": rodada, "erro": erro.splitlines()[0][:200] if erro else "", "arquivos": arquivos[:5]}
+
+    def _resolveu(self, estado: EstadoPrd, tid: str, prd_id: str) -> None:
+        """A rodada passou depois de uma falha: vira linha em armadilhas.md (e talvez uma regra proposta)."""
+        f = estado.falha_pendente
+        estado.falha_pendente = None
+        if not f or f.get("tarefa") != tid or not f.get("erro"):
+            return
+        feito = next((x.get("feito", "") for x in reversed(estado.resumos) if x.get("tarefa") == tid and x.get("papel") == "developer"), "")
+        memoria.anotar_armadilha(self.raiz, f["arquivos"], f["erro"], feito, prd_id, tid)
+        for arquivo, prds in memoria.armadilhas_repetidas(self.raiz).items():
+            ja = any((p.extras or {}).get("arquivo") == arquivo for p in regrasmod.propostas(self.raiz, so_abertas=False))
+            if ja or any(f"`{arquivo}`" in r.texto for r in regrasmod.todas(self.raiz)):
+                continue
+            linhas = [l for l in memoria.linhas_pagina(self.raiz, "armadilhas") if f"`{arquivo}`" in l]
+            p = regrasmod.registrar_proposta(
+                self.raiz, f"Antes de mexer em `{arquivo}`, confira as armadilhas conhecidas: {linhas[-1].lstrip('- ')}",
+                ["developer"], f"armadilha repetida em {', '.join(prds)}", motivo="armadilha", extras={"arquivo": arquivo},
+            )
+            self.registro(f"regra proposta {p.id}: armadilha repetida em {arquivo}", prd=prd_id, papel="jig",
+                          tipo="regra_proposta", regra=p.id, papeis=p.papeis)
 
     def _fim_sessao(self, pedido: Pedido, r: Resposta, semanal_antes: float | None) -> None:
         texto = f"terminou · {r.minutos:.0f} min · {r.tokens / 1000:.0f}k tokens · {pedido.harness} · {r.modelo or '?'}"
@@ -475,6 +533,7 @@ class Turno:
             if ligados:
                 log("ambientes ligados do repositório principal: " + ", ".join(ligados))
             self._ctx = _Contexto(p.id, branch, wt, docs, estado)
+            memoria.anotar_comandos_do_config(self.raiz, self.partes)
             (wt / docs).mkdir(parents=True, exist_ok=True)
             (wt / docs / "prd.md").write_text(caminho_prd.read_text(encoding="utf-8-sig") + _respostas_no_prd(estado), encoding="utf-8")
             prd_texto = (wt / docs / "prd.md").read_text(encoding="utf-8")
@@ -637,6 +696,7 @@ class Turno:
             if not gitops.tem_mudancas_codigo(wt, docs):
                 self.registro(f"{tid}: o developer não alterou nada (rodada {rodada})", prd=p.id, papel="jig", tipo="verificacao",
                               ok=False, tarefa=tid, rodada=rodada, sessao=dev.sessao, saida="nenhum arquivo alterado")
+                estado.falhas = (estado.falhas + [{"tarefa": tid, "rodada": rodada, "erro": "o developer não alterou nada", "sessao": dev.sessao}])[-30:]
                 retorno = "Nenhum arquivo foi alterado. Implemente a tarefa."
                 historico.append(f"Rodada {rodada}: o developer não alterou nada.")
                 rodada += 1
@@ -649,7 +709,13 @@ class Turno:
                 f"verificações {'ok' if passou else 'falharam'} (rodada {rodada})", prd=p.id, papel="jig", tipo="verificacao",
                 ok=passou, tarefa=tid, rodada=rodada, sessao=dev.sessao, saida=_primeiras_linhas(verificacoes),
             )
-            if not passou:
+            memoria.checkpoint(self.raiz, p.id, {"tipo": "verificacao", "sessao": dev.sessao, "tarefa": tid, "rodada": rodada,
+                                                  "ok": passou, "saida": _primeiras_linhas(verificacoes, 4)})
+            if passou:
+                for v in verificacoes:
+                    memoria.anotar_comando_que_passou(self.raiz, v.tipo, v.pasta, v.comando, p.id)
+            else:
+                self._falhou(estado, wt, docs, tid, rodada, _erro_da_verificacao(verificacoes), p.id, dev.sessao)
                 retorno = f"As verificações falharam:\n{texto_verif}"
                 historico.append(f"Rodada {rodada}: verificações falharam.\n{texto_verif[-1500:]}")
                 rodada += 1
@@ -662,9 +728,14 @@ class Turno:
             )
             self._so_leitura(wt, retrato, "auditor", p.id)
             self._veredito("auditor", aud, veredito(aud.texto), tid, p.id, sessao=dev.sessao, rodada=rodada)
+            memoria.checkpoint(self.raiz, p.id, {"tipo": "veredito", "sessao": aud.sessao, "papel": "auditor", "tarefa": tid,
+                                                  "rodada": rodada, "ok": veredito(aud.texto)})
             if veredito(aud.texto):
                 self.registro(f"{tid} aprovada", prd=p.id, papel="auditor")
+                self._resolveu(estado, tid, p.id)
+                estado.salvar(self.raiz, p.id)
                 return
+            self._falhou(estado, wt, docs, tid, rodada, "auditor: " + hitl.primeira_frase(aud.texto, 200), p.id, dev.sessao)
             self.registro(f"{tid} reprovada (rodada {rodada})", prd=p.id, papel="auditor")
             retorno = aud.texto
             historico.append(f"Rodada {rodada}: auditor reprovou.\n{aud.texto[-2000:]}")
@@ -687,6 +758,17 @@ def _respostas_no_prd(estado: EstadoPrd) -> str:
 
 def novo_id_sessao() -> str:
     return "s" + uuid.uuid4().hex[:8]
+
+
+def _erro_da_verificacao(resultados: list[gitops.ResultadoComando]) -> str:
+    """A linha de erro mais útil do primeiro comando que falhou (a última que parece erro, senão a última)."""
+    falha = next((r for r in resultados if not r.ok), None)
+    if falha is None:
+        return ""
+    linhas = [l.strip() for l in (falha.saida or "").splitlines() if l.strip()]
+    erros = [l for l in linhas if re.search(r"error|erro|failed|falhou|exception|assert", l, re.IGNORECASE)]
+    melhor = (erros or linhas or [f"{falha.tipo} falhou"])[-1]
+    return f"{falha.tipo} falhou: {melhor[:200]}"
 
 
 def _primeiras_linhas(resultados: list[gitops.ResultadoComando], n: int = 8) -> str:

@@ -42,6 +42,10 @@ class EstadoPrd:
     resposta: dict | None = None  # resposta ainda não consumida pelo executor
     respostas: list[dict] = field(default_factory=list)  # histórico
     puladas: list[str] = field(default_factory=list)  # tarefas que a pessoa mandou pular
+    # memória (memoria.py): blocos RESUMO, rodadas que falharam e a falha que espera a próxima rodada passar
+    resumos: list[dict] = field(default_factory=list)
+    falhas: list[dict] = field(default_factory=list)
+    falha_pendente: dict | None = None
 
     @staticmethod
     def caminho(raiz: Path, prd_id: str) -> Path:
@@ -93,3 +97,4 @@ class EstadoPrd:
 
     def limpar_tarefa(self) -> None:
         self.tarefa_ativa, self.rodada_atual, self.ultimo_retorno, self.historico_rodadas = None, 1, None, []
+        self.falha_pendente = None

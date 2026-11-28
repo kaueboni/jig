@@ -60,3 +60,25 @@ def salvar(raiz: Path, prd_id: str, texto: str) -> Path:
     caminho.parent.mkdir(parents=True, exist_ok=True)
     caminho.write_text(texto, encoding="utf-8")
     return caminho
+
+
+def texto(h: dict) -> str:
+    """O handoff tipado como texto para o prompt (seção da memória)."""
+    def lista(titulo: str, itens) -> list[str]:
+        itens = [i for i in (itens or []) if i]
+        return [f"{titulo}:"] + [f"- {i}" for i in itens] if itens else []
+
+    linhas = [
+        f"Handoff {h.get('id')} ({h.get('de', '?')} → {h.get('para', '?')}): {h.get('motivo', '')}.",
+        f"PRD {h.get('prd')} · {h.get('papel')} · tarefa {h.get('tarefa') or '-'}. Continue de onde parou; "
+        "a worktree está como a sessão anterior deixou (inclusive o que não foi commitado).",
+    ]
+    linhas += lista("Feito", h.get("feito"))
+    linhas += lista("Tentado e falhou", h.get("falhou"))
+    if h.get("proximo"):
+        linhas.append(f"Próximo passo: {h['proximo']}")
+    linhas += lista("Arquivos tocados", h.get("arquivos"))
+    if h.get("diff_stat"):
+        linhas += ["Diff (resumo):", h["diff_stat"]]
+    linhas += lista("Orientações do dono do projeto", h.get("orientacoes"))
+    return "\n".join(linhas)

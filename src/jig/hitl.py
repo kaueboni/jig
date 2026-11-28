@@ -212,6 +212,12 @@ def responder(local: Local, acao: str | None, texto: str = "", registro: Callabl
     estado.decisoes.append(f"você ({alvo}): {acoes[acao]['rotulo']}" + (f" — {texto}" if texto else ""))
     estado.pendencia = None
     estado.salvar(local.raiz, p.id)
+    from jig import memoria
+
+    if texto:
+        memoria.anotar_decisao(local.raiz, p.id, alvo, pend.get("pergunta", ""), texto)
+    elif acao in ("aprovar", "pular"):
+        memoria.anotar_decisao(local.raiz, p.id, alvo, pend.get("pergunta", ""), acoes[acao]["rotulo"])
 
     prdmod.mudar_campo(local.caminho, "ordem", ordem_do_topo(local.raiz / ".jig" / "backlog"))
     prdmod.mudar_status(local.caminho, "pronto")

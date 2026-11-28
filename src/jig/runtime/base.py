@@ -71,6 +71,7 @@ class Pedido:
     max_turnos: int | None = None
     projeto: str = ""  # nome do projeto, para os eventos
     sessao: str = ""  # id da sessão no Jig (não o do harness), para os eventos
+    observar: Callable[[dict], None] | None = None  # recebe cada uso de ferramenta (checkpoints da memória)
 
     @property
     def harness(self) -> str:
@@ -128,10 +129,13 @@ class Feed:
         self.registro, self.prd, self.papel = registro, prd, papel
         self.base = {k: v for k, v in (("projeto", projeto), ("sessao", sessao)) if v}
         self.ultimo, self.repeticoes = None, 0
+        self.observar: Callable[[dict], None] | None = None
 
     @classmethod
     def do_pedido(cls, registro: Callable, pedido: "Pedido") -> "Feed":
-        return cls(registro, pedido.prd, pedido.papel, pedido.projeto, pedido.sessao)
+        feed = cls(registro, pedido.prd, pedido.papel, pedido.projeto, pedido.sessao)
+        feed.observar = pedido.observar
+        return feed
 
     def __call__(self, texto: str, **dados) -> None:
         if texto == self.ultimo:
@@ -142,6 +146,11 @@ class Feed:
         self.registro(texto, prd=self.prd, papel=self.papel, **self.base, **dados)
 
     def ferramenta(self, texto: str, ferramenta: str, alvo: str, ok: bool = True) -> None:
+        if self.observar:
+            try:
+                self.observar({"ferramenta": ferramenta, "alvo": alvo, "ok": ok})
+            except Exception:  # a memória nunca derruba uma sessão
+                pass
         self(texto, tipo="ferramenta", ferramenta=ferramenta, alvo=alvo, ok=ok)
 
     def fechar(self) -> None:
