@@ -1,4 +1,4 @@
-"""A trava do `firma run` (~/.firma/run.lock) e o pedido de parada.
+"""A trava do `jig run` (~/.jig/run.lock) e o pedido de parada.
 
 A trava vale enquanto o run a renova. Renovar só toca o mtime, no máximo a cada 15s,
 e é chamado a cada evento das sessões e durante os testes/lint.
@@ -12,7 +12,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from firma.registro import home_firma
+from jig.registro import home_jig
 
 VALIDADE_S = 30 * 60
 INTERVALO_RENOVACAO_S = 15
@@ -21,11 +21,11 @@ _ultima_renovacao = 0.0
 
 
 def arquivo_parar() -> Path:
-    return home_firma() / "parar"
+    return home_jig() / "parar"
 
 
 def arquivo_trava() -> Path:
-    return home_firma() / "run.lock"
+    return home_jig() / "run.lock"
 
 
 def pedir_parada() -> None:

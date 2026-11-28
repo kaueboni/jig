@@ -1,8 +1,8 @@
 """Sonda da quota: uma chamada mínima pelo Agent SDK para ver o que ele informa.
 
-É o primeiro risco técnico da Firma: o orçamento semanal só pode ser calculado
+É o primeiro risco técnico do Jig: o orçamento semanal só pode ser calculado
 direto se o SDK informar a utilização (`utilization`) da quota. Se não informar,
-a Firma vai precisar estimar o gasto pelos tokens de cada execução.
+o Jig vai precisar estimar o gasto pelos tokens de cada execução.
 """
 
 from __future__ import annotations
@@ -69,7 +69,7 @@ def resumir(sonda: Sonda) -> tuple[list[str], list[str]]:
     if fonte not in (None, "none"):
         veredito.append(
             f"ATENÇÃO: a chamada usou uma chave de API ({fonte}), não a assinatura. "
-            "Remova a chave do ambiente antes de rodar a Firma."
+            "Remova a chave do ambiente antes de rodar o Jig."
         )
 
     if not sonda.eventos:
@@ -99,7 +99,7 @@ def resumir(sonda: Sonda) -> tuple[list[str], list[str]]:
         veredito.append("A utilização vem preenchida: dá para calcular o orçamento semanal direto.")
     else:
         veredito.append(
-            "A utilização não veio: a Firma vai estimar o gasto pelos tokens de cada execução "
+            "A utilização não veio: o Jig vai estimar o gasto pelos tokens de cada execução "
             "(ou rode de novo quando a quota estiver mais usada; o campo costuma aparecer perto do limite)."
         )
     return linhas, veredito
@@ -107,9 +107,9 @@ def resumir(sonda: Sonda) -> tuple[list[str], list[str]]:
 
 def salvar(sonda: Sonda, pasta: Path | None = None) -> Path:
     if pasta is None:
-        from firma.registro import home_firma
+        from jig.registro import home_jig
 
-        pasta = home_firma() / "sondas"
+        pasta = home_jig() / "sondas"
     pasta.mkdir(parents=True, exist_ok=True)
     caminho = pasta / f"quota-{time.strftime('%Y%m%d-%H%M%S')}.json"
     caminho.write_text(json.dumps(asdict(sonda), ensure_ascii=False, indent=2), encoding="utf-8")

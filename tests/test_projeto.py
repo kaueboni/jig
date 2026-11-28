@@ -4,8 +4,8 @@ import sys
 import pytest
 from typer.testing import CliRunner
 
-from firma import projeto, registro
-from firma.cli import app
+from jig import projeto, registro
+from jig.cli import app
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -14,8 +14,8 @@ else:  # pragma: no cover
 
 
 @pytest.fixture(autouse=True)
-def firma_home(tmp_path, monkeypatch):
-    monkeypatch.setenv("FIRMA_HOME", str(tmp_path / "home-firma"))
+def jig_home(tmp_path, monkeypatch):
+    monkeypatch.setenv("JIG_HOME", str(tmp_path / "home-jig"))
 
 
 def _repo(pasta, remoto="git@github.com:kaueboni/app.git"):
@@ -28,9 +28,9 @@ def _repo(pasta, remoto="git@github.com:kaueboni/app.git"):
 @pytest.mark.parametrize(
     "url,esperado",
     [
-        ("git@github.com:kaueboni/firma.git", "kaueboni/firma"),
-        ("https://github.com/kaueboni/firma", "kaueboni/firma"),
-        ("https://github.com/kaueboni/firma.git/", "kaueboni/firma"),
+        ("git@github.com:kaueboni/jig.git", "kaueboni/jig"),
+        ("https://github.com/kaueboni/jig", "kaueboni/jig"),
+        ("https://github.com/kaueboni/jig.git/", "kaueboni/jig"),
         ("https://gitlab.com/x/y.git", None),
         (None, None),
     ],
@@ -117,7 +117,7 @@ def test_gitignore_acrescenta_uma_vez(tmp_path):
     assert projeto.garantir_gitignore(tmp_path) is True
     assert projeto.garantir_gitignore(tmp_path) is False
     texto = (tmp_path / ".gitignore").read_text()
-    assert texto.startswith("node_modules\n") and texto.count(".firma/") == 1
+    assert texto.startswith("node_modules\n") and texto.count(".jig/") == 1
 
 
 def test_init_completo(tmp_path, monkeypatch):
@@ -129,10 +129,10 @@ def test_init_completo(tmp_path, monkeypatch):
     r = CliRunner().invoke(app, ["init", "--sim"])
     assert r.exit_code == 0, r.output
     assert "kaueboni/app" in r.output
-    assert (raiz / ".firma" / "config.toml").exists()
-    assert (raiz / ".firma" / "backlog").is_dir()
-    assert (raiz / ".firma" / "INBOX.md").exists()
-    assert ".firma/" in (raiz / ".gitignore").read_text()
+    assert (raiz / ".jig" / "config.toml").exists()
+    assert (raiz / ".jig" / "backlog").is_dir()
+    assert (raiz / ".jig" / "INBOX.md").exists()
+    assert ".jig/" in (raiz / ".gitignore").read_text()
     assert [p["nome"] for p in registro.listar()] == ["app"]
 
     r2 = CliRunner().invoke(app, ["init", "--sim"])
@@ -148,4 +148,4 @@ def test_init_cancelado_nao_cria_nada(tmp_path, monkeypatch):
     monkeypatch.chdir(raiz)
     r = CliRunner().invoke(app, ["init"], input="n\n")
     assert r.exit_code == 1
-    assert not (raiz / ".firma").exists()
+    assert not (raiz / ".jig").exists()

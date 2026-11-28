@@ -9,14 +9,14 @@ import anyio
 import httpx
 import pytest
 
-from firma import guarda
-from firma.runtime import erros, opencode, opencode_config as occ
-from firma.runtime.base import Pedido
+from jig import guarda
+from jig.runtime import erros, opencode, opencode_config as occ
+from jig.runtime.base import Pedido
 
 
 @pytest.fixture(autouse=True)
 def home(tmp_path, monkeypatch):
-    monkeypatch.setenv("FIRMA_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("JIG_HOME", str(tmp_path / "home"))
 
 
 def _sse(*eventos):
@@ -65,19 +65,19 @@ def _rodar(servidor, tmp_path, **kw):
 def test_sessao_ok_com_feed_e_bloqueio(tmp_path):
     eventos = [
         {"type": "message.part.updated", "properties": {"sessionID": "ses_1", "part": {"sessionID": "ses_1", "type": "tool", "tool": "read", "state": {"status": "running", "input": {"filePath": str(tmp_path / "app.py")}}}}},
-        {"type": "message.part.updated", "properties": {"sessionID": "ses_1", "part": {"sessionID": "ses_1", "type": "tool", "tool": "edit", "state": {"status": "error", "error": "Bloqueado pela Firma: este papel não edita arquivos."}}}},
+        {"type": "message.part.updated", "properties": {"sessionID": "ses_1", "part": {"sessionID": "ses_1", "type": "tool", "tool": "edit", "state": {"status": "error", "error": "Bloqueado pelo Jig: este papel não edita arquivos."}}}},
         {"type": "message.part.updated", "properties": {"sessionID": "outra", "part": {"sessionID": "outra", "type": "tool", "tool": "bash", "state": {"status": "running", "input": {"command": "ls"}}}}},
     ]
     r, linhas, srv = _rodar(Servidor(eventos=eventos), tmp_path)
     assert r.erro is None and r.texto.endswith("APROVADO") and r.tokens == 1234 and r.session_id == "ses_1"
     assert "read app.py" in linhas and any("recusado" in l for l in linhas)
     assert not any("Bash: ls" in l for l in linhas)  # evento de outra sessão
-    assert r.bloqueios == ["Bloqueado pela Firma: este papel não edita arquivos."]
+    assert r.bloqueios == ["Bloqueado pelo Jig: este papel não edita arquivos."]
     criada = next(c for c in srv.chamadas if c[1] == "/session")[2]
     assert {"permission": "edit", "pattern": "*", "action": "deny"} in criada["permission"]
     assert {"permission": "skill", "pattern": "*", "action": "deny"} in criada["permission"]
     corpo = next(c for c in srv.chamadas if c[1].endswith("/message"))[2]
-    assert corpo["agent"] == "firma-auditor" and corpo["model"] == {"providerID": "google", "modelID": "gemini-2.5-pro"}
+    assert corpo["agent"] == "jig-auditor" and corpo["model"] == {"providerID": "google", "modelID": "gemini-2.5-pro"}
 
 
 def test_provedor_desconectado_e_modelo_inexistente(tmp_path):
@@ -131,9 +131,9 @@ def test_config_sem_ask():
     assert "ask" not in set(valores(cfg["permission"]))
     for agente in cfg["agent"].values():
         assert "ask" not in set(valores(agente["permission"]))
-    assert cfg["agent"]["firma-auditor"]["permission"]["edit"] == "deny"
-    assert cfg["agent"]["firma-auditor"]["permission"]["bash"] == "deny"
-    assert cfg["agent"]["firma-developer"]["permission"]["bash"] == "allow"
+    assert cfg["agent"]["jig-auditor"]["permission"]["edit"] == "deny"
+    assert cfg["agent"]["jig-auditor"]["permission"]["bash"] == "deny"
+    assert cfg["agent"]["jig-developer"]["permission"]["bash"] == "allow"
     assert cfg["plugin"][0].startswith("file:///") and cfg["plugin"][0].endswith("guarda.ts")
     for papel in ("tech-lead", "advisor", "developer", "auditor"):
         assert all(r["action"] in ("allow", "deny") for r in occ.regras_da_sessao(papel, papel in ("tech-lead", "developer"), None, []))
@@ -161,7 +161,7 @@ def test_regras_do_guarda_compilam_em_js():
 
 def test_plugin_exporta_so_o_plugin():
     texto = occ.caminho_plugin().read_text(encoding="utf-8")
-    assert re.findall(r"^export\s+\w+\s+(\w+)", texto, re.MULTILINE) == ["FirmaGuarda"]
+    assert re.findall(r"^export\s+\w+\s+(\w+)", texto, re.MULTILINE) == ["JigGuarda"]
 
 
 def test_sobrecarga_tenta_de_novo(tmp_path, monkeypatch):

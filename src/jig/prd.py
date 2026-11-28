@@ -210,7 +210,7 @@ def proximo_id(backlog: Path) -> str:
 def renderizar(titulo: str, tipo: str, id_: str, hoje: date | None = None) -> str:
     if tipo not in TIPOS:
         raise ValueError(f"tipo inválido: {tipo}")
-    modelo = resources.files("firma.modelos").joinpath("prd.md").read_text(encoding="utf-8")
+    modelo = resources.files("jig.modelos").joinpath("prd.md").read_text(encoding="utf-8")
     texto = (
         modelo.replace("{id}", id_)
         .replace("{tipo}", tipo)

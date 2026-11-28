@@ -1,6 +1,6 @@
 """Uma sessão de agente no OpenCode (Gemini e outros provedores com credencial própria).
 
-Formatos confirmados na sonda contra o OpenCode 1.19.5 (`firma doctor --opencode`):
+Formatos confirmados na sonda contra o OpenCode 1.19.5 (`jig doctor --opencode`):
 - `opencode serve --hostname 127.0.0.1 --port N`; senha em OPENCODE_SERVER_PASSWORD (basic auth,
   usuário `opencode`); config inteira em OPENCODE_CONFIG_CONTENT (JSON).
 - Um servidor atende várias worktrees: todo endpoint aceita `?directory=<pasta>`.
@@ -11,7 +11,7 @@ Formatos confirmados na sonda contra o OpenCode 1.19.5 (`firma doctor --opencode
   state.status running/completed/error), session.status ({type: idle|busy|retry, attempt, message}),
   session.error ({error}), permission.asked ({id}) → POST /permission/{id}/reply {reply: reject}.
 - Erros: APIError {statusCode, message}, ProviderAuthError, UnknownError; provedor sem credencial ou
-  modelo inexistente dão HTTP 500 sem detalhe, então a Firma confere antes em GET /provider.
+  modelo inexistente dão HTTP 500 sem detalhe, então o Jig confere antes em GET /provider.
 - O plugin carrega todas as funções exportadas como plugin; skills globais do usuário (~/.claude/skills)
   aparecem para o agente se não forem negadas por sessão.
 """
@@ -31,10 +31,10 @@ from typing import Callable
 import anyio
 import httpx
 
-from firma.registro import home_firma
-from firma.runtime import erros, opencode_config as occ
-from firma.runtime.base import Feed, Pedido, Resposta, caminho_curto
-from firma.trava import renovar_trava
+from jig.registro import home_jig
+from jig.runtime import erros, opencode_config as occ
+from jig.runtime.base import Feed, Pedido, Resposta, caminho_curto
+from jig.trava import renovar_trava
 
 OPENCODE_MIN_VERSION = (1, 19, 0)
 TENTATIVAS_RETRY_ATE_QUOTA = 3  # o OpenCode tenta de novo sozinho; depois disso é limite da conta
@@ -99,7 +99,7 @@ def resumo_ferramenta(part: dict, cwd: Path) -> str | None:
     estado = part.get("state") or {}
     nome = part.get("tool") or "?"
     entrada = estado.get("input") or {}
-    if estado.get("status") == "error" and "Bloqueado pela Firma" in str(estado.get("error", "")):
+    if estado.get("status") == "error" and "Bloqueado pelo Jig" in str(estado.get("error", "")):
         return f"{nome} recusado: {estado['error']}"
     if estado.get("status") != "running":
         return None
@@ -142,7 +142,7 @@ def _porta_livre() -> int:
 
 
 class HostOpencode:
-    """Um `opencode serve` local por `firma run`, subido na primeira sessão que precisa dele."""
+    """Um `opencode serve` local por `jig run`, subido na primeira sessão que precisa dele."""
 
     def __init__(self, registro: Callable, detalhe: bool = False, transporte: httpx.AsyncBaseTransport | None = None):
         self.registro, self.detalhe = registro, detalhe
@@ -150,7 +150,7 @@ class HostOpencode:
         self._proc: subprocess.Popen | None = None
         self._cliente: httpx.AsyncClient | None = None
         self._sessao_ativa: tuple[str, str] | None = None  # (session_id, directory)
-        self.estado_plugin = occ.EstadoPlugin(home_firma() / "opencode" / f"estado-{os.getpid()}.json")
+        self.estado_plugin = occ.EstadoPlugin(home_jig() / "opencode" / f"estado-{os.getpid()}.json")
 
     # ------------------------------------------------------------ ciclo de vida
 
@@ -168,9 +168,9 @@ class HostOpencode:
             **os.environ,
             "OPENCODE_CONFIG_CONTENT": json.dumps(occ.config()),
             "OPENCODE_SERVER_PASSWORD": senha,
-            "FIRMA_OPENCODE_ESTADO": str(self.estado_plugin.caminho),
+            "JIG_OPENCODE_ESTADO": str(self.estado_plugin.caminho),
         }
-        pasta_log = home_firma() / "opencode"
+        pasta_log = home_jig() / "opencode"
         pasta_log.mkdir(parents=True, exist_ok=True)
         log = open(pasta_log / "serve.log", "ab")
         self._proc = subprocess.Popen(
@@ -190,7 +190,7 @@ class HostOpencode:
                     v = versao(r.json().get("version", ""))
                     if v and v < OPENCODE_MIN_VERSION:
                         raise ErroOpencode(f"OpenCode {r.json().get('version')} é antigo; precisa de {'.'.join(map(str, OPENCODE_MIN_VERSION))}+")
-                    self.registro(f"OpenCode {r.json().get('version')} em 127.0.0.1:{porta}", papel="firma")
+                    self.registro(f"OpenCode {r.json().get('version')} em 127.0.0.1:{porta}", papel="jig")
                     return
             except httpx.TransportError:
                 pass
@@ -258,7 +258,7 @@ class HostOpencode:
         regras += regras_skills(skills_do_projeto(pedido.cwd))
         r = await self._cliente.post(
             "/session", params={"directory": directory},
-            json={"title": f"Firma {pedido.prd} · {pedido.papel}", "permission": regras},
+            json={"title": f"Jig {pedido.prd} · {pedido.papel}", "permission": regras},
         )
         r.raise_for_status()
         return r.json()["id"]
@@ -381,7 +381,7 @@ class HostOpencode:
                 pass
             resposta.bloqueios.append(f"pedido de permissão inesperado ({props.get('permission')}) recusado")
             if not resposta.erro:
-                resposta.erro = f"o OpenCode pediu permissão interativa para {props.get('permission')}; revise as regras da Firma"
+                resposta.erro = f"o OpenCode pediu permissão interativa para {props.get('permission')}; revise as regras do Jig"
                 resposta.tipo_erro = erros.CONFIGURACAO
         elif tipo == "session.status" and props.get("sessionID") == session_id:
             status = props.get("status") or {}
@@ -416,7 +416,7 @@ class HostOpencode:
             resposta.sem_quota = True
 
 
-# ---------------------------------------------------------------- sonda (firma doctor --opencode)
+# ---------------------------------------------------------------- sonda (jig doctor --opencode)
 
 
 async def sondar(pasta: Path, modelos: list[tuple[str, str]], registro: Callable = lambda *a, **k: None) -> dict:
@@ -444,7 +444,7 @@ async def sondar(pasta: Path, modelos: list[tuple[str, str]], registro: Callable
 
 
 def salvar_sonda(resultado: dict) -> Path:
-    pasta = home_firma() / "sondas"
+    pasta = home_jig() / "sondas"
     pasta.mkdir(parents=True, exist_ok=True)
     caminho = pasta / f"opencode-{time.strftime('%Y%m%d-%H%M%S')}.json"
     caminho.write_text(json.dumps(resultado, ensure_ascii=False, indent=2), encoding="utf-8")

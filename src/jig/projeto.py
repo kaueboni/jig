@@ -1,4 +1,4 @@
-"""Detecção do projeto-alvo e criação da pasta .firma/."""
+"""Detecção do projeto-alvo e criação da pasta .jig/."""
 
 from __future__ import annotations
 
@@ -14,8 +14,8 @@ if sys.version_info >= (3, 11):
 else:  # pragma: no cover
     import tomli as tomllib
 
-PASTA = ".firma"
-INBOX_INICIAL = "# INBOX da Firma\n\nPerguntas que a Firma não pôde decidir sozinha aparecem aqui.\n"
+PASTA = ".jig"
+INBOX_INICIAL = "# INBOX do Jig\n\nPerguntas que o Jig não pôde decidir sozinho aparecem aqui.\n"
 
 
 IGNORAR = {"node_modules", "dist", "build", "vendor", "target", "venv", "env", "__pycache__"}
@@ -205,7 +205,7 @@ def detectar(pasta: Path) -> Deteccao | None:
         )
     if d.github is None:
         d.avisos.append(
-            "Sem remoto do GitHub em `origin`: a Firma não vai conseguir abrir PRs. "
+            "Sem remoto do GitHub em `origin`: o Jig não vai conseguir abrir PRs. "
             "Para criar um: gh repo create --private --source . --remote origin --push"
         )
     if not any(p.testes for p in d.partes):
@@ -237,14 +237,14 @@ def _partes_toml(partes: list[Parte]) -> str:
 
 def gerar_config(d: Deteccao) -> str:
     return (
-        "# Configuração da Firma para este projeto. Gerado por `firma init`; pode editar.\n"
+        "# Configuração do Jig para este projeto. Gerado por `jig init`; pode editar.\n"
         "[projeto]\n"
         f"nome = {_toml_str(d.nome)}\n"
         f"branch_principal = {_toml_str(d.branch_principal)}\n"
         f"github = {_toml_str(d.github)}\n"
         f"{_partes_toml(d.partes)}"
         "\n[quota]\n"
-        "# A Firma para quando a utilização semanal da conta chega a este teto (0 a 1).\n"
+        "# O Jig para quando a utilização semanal da conta chega a este teto (0 a 1).\n"
         "teto_semanal = 0.6\n"
         '# Janela em que pode rodar, "HH:MM-HH:MM". Vazio = qualquer hora.\n'
         'janela = ""\n'
@@ -257,7 +257,7 @@ def gerar_config(d: Deteccao) -> str:
 def _modelos_toml() -> str:
     """Um bloco por papel. O Claude roda pela assinatura (Agent SDK); o Gemini pelo OpenCode.
     Quando a quota do Claude acaba, o papel passa para o fallback até o fim do turno."""
-    from firma.config import FALLBACK_PADRAO
+    from jig.config import FALLBACK_PADRAO
 
     fp, fm = FALLBACK_PADRAO
     blocos = [
@@ -276,14 +276,14 @@ def _modelos_toml() -> str:
 
 
 def garantir_gitignore(raiz: Path) -> bool:
-    """Acrescenta `.firma/` ao .gitignore se ainda não estiver lá. Devolve True se mudou."""
+    """Acrescenta `.jig/` ao .gitignore se ainda não estiver lá. Devolve True se mudou."""
     caminho = raiz / ".gitignore"
     atual = caminho.read_text(encoding="utf-8") if caminho.exists() else ""
     linhas = {l.strip() for l in atual.splitlines()}
-    if {".firma", ".firma/", "/.firma", "/.firma/"} & linhas:
+    if {".jig", ".jig/", "/.jig", "/.jig/"} & linhas:
         return False
     separador = "" if atual == "" or atual.endswith("\n") else "\n"
-    caminho.write_text(f"{atual}{separador}\n# Firma (local, fora do git)\n.firma/\n", encoding="utf-8")
+    caminho.write_text(f"{atual}{separador}\n# Jig (local, fora do git)\n.jig/\n", encoding="utf-8")
     return True
 
 

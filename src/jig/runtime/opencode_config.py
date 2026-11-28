@@ -1,4 +1,4 @@
-"""A config que a Firma injeta no OpenCode: um agente por papel, as permissões e o plugin da guarda.
+"""A config que o Jig injeta no OpenCode: um agente por papel, as permissões e o plugin da guarda.
 
 Tudo resolve em allow ou deny (nunca ask): uma pergunta de permissão travaria uma sessão sem
 ninguém para responder. O que depende do PRD (pasta da spec, worktree) vai por sessão: nas
@@ -12,9 +12,9 @@ import os
 from importlib import resources
 from pathlib import Path
 
-from firma import guarda
+from jig import guarda
 
-PREFIXO_AGENTE = "firma-"
+PREFIXO_AGENTE = "jig-"
 LER_ENV = {"*": "allow", "*.env": "deny", "*.env.*": "deny", "*.env.example": "allow"}
 
 _COMUM = {
@@ -41,10 +41,10 @@ PERMISSOES = {
 }
 
 DESCRICOES = {
-    "tech-lead": "Firma: escreve spec e plano de um PRD",
-    "advisor": "Firma: revisa spec e diagnostica tarefas (só leitura)",
-    "auditor": "Firma: audita uma tarefa (só leitura)",
-    "developer": "Firma: implementa uma tarefa com TDD",
+    "tech-lead": "Jig: escreve spec e plano de um PRD",
+    "advisor": "Jig: revisa spec e diagnostica tarefas (só leitura)",
+    "auditor": "Jig: audita uma tarefa (só leitura)",
+    "developer": "Jig: implementa uma tarefa com TDD",
 }
 
 
@@ -53,7 +53,7 @@ def nome_agente(papel: str) -> str:
 
 
 def caminho_plugin() -> Path:
-    return Path(str(resources.files("firma").joinpath("opencode_plugin", "guarda.ts")))
+    return Path(str(resources.files("jig").joinpath("opencode_plugin", "guarda.ts")))
 
 
 def config(plugin: Path | None = None) -> dict:

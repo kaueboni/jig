@@ -4,8 +4,8 @@ from datetime import date
 import pytest
 from typer.testing import CliRunner
 
-from firma import claude, prd
-from firma.cli import app
+from jig import claude, prd
+from jig.cli import app
 
 PRONTO = """---
 id: PRD-001
@@ -137,8 +137,8 @@ def test_mudar_status_preserva_o_resto(tmp_path):
 
 
 @pytest.fixture
-def projeto_firma(tmp_path, monkeypatch):
-    monkeypatch.setenv("FIRMA_HOME", str(tmp_path / "home"))
+def projeto_jig(tmp_path, monkeypatch):
+    monkeypatch.setenv("JIG_HOME", str(tmp_path / "home"))
     raiz = tmp_path / "app"
     subprocess.run(["git", "init", "-q", "-b", "main", str(raiz)], check=True)
     monkeypatch.chdir(raiz)
@@ -146,11 +146,11 @@ def projeto_firma(tmp_path, monkeypatch):
     return raiz
 
 
-def test_fluxo_do_cli(projeto_firma):
+def test_fluxo_do_cli(projeto_jig):
     runner = CliRunner()
     r = runner.invoke(app, ["prd", "novo", "Carrinho compartilhado", "--tipo", "feature"])
     assert r.exit_code == 0, r.output
-    caminho = projeto_firma / ".firma" / "backlog" / "PRD-001-carrinho-compartilhado.md"
+    caminho = projeto_jig / ".jig" / "backlog" / "PRD-001-carrinho-compartilhado.md"
     assert caminho.exists()
 
     assert runner.invoke(app, ["prd", "checar", "1"]).exit_code == 1
@@ -169,7 +169,7 @@ def test_prd_sem_init(tmp_path, monkeypatch):
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     monkeypatch.chdir(tmp_path)
     r = CliRunner().invoke(app, ["prd", "listar"])
-    assert r.exit_code == 1 and "firma init" in r.output
+    assert r.exit_code == 1 and "jig init" in r.output
 
 
 def test_claude_instalar(tmp_path, monkeypatch):

@@ -47,7 +47,7 @@ class Pedido:
     resume: str | None = None
     pode_escrever: bool = True
     escrita_so_em: str | None = None
-    # pastas relativas à worktree onde este papel não escreve (ex.: .claude, docs/firma/<PRD>)
+    # pastas relativas à worktree onde este papel não escreve (ex.: .claude, docs/jig/<PRD>)
     escrita_proibida: list[str] = field(default_factory=list)
     ferramentas: list[str] | None = None  # None = ferramentas padrão do runtime
     provider: str = "anthropic"

@@ -1,6 +1,6 @@
-"""O estado de cada PRD em execução (.firma/estado/<PRD>.json), com escrita atômica.
+"""O estado de cada PRD em execução (.jig/estado/<PRD>.json), com escrita atômica.
 
-Schema v2. Um JSON sem `schema_version` veio da Firma v1 e é migrado ao carregar.
+Schema v2. Um JSON sem `schema_version` veio da v1 (antes do Jig) e é migrado ao carregar.
 Um JSON corrompido é erro: nunca vira estado vazio (isso refaria a spec e as tarefas).
 """
 
@@ -40,7 +40,7 @@ class EstadoPrd:
 
     @staticmethod
     def caminho(raiz: Path, prd_id: str) -> Path:
-        return raiz / ".firma" / "estado" / f"{prd_id}.json"
+        return raiz / ".jig" / "estado" / f"{prd_id}.json"
 
     @classmethod
     def de_dict(cls, dados: dict) -> "EstadoPrd":
@@ -48,7 +48,7 @@ class EstadoPrd:
             raise EstadoCorrompido("o estado não é um objeto JSON")
         conhecidos = {f.name for f in fields(cls)}
         limpos = {k: v for k, v in dados.items() if k in conhecidos}
-        if "schema_version" not in dados:  # v1 (Firma Python antes do v2)
+        if "schema_version" not in dados:  # v1 (antes do Jig)
             antigas = limpos.get("sessoes") or {}
             # As sessões da v1 eram por papel, todas no Claude; o modelo exato não foi guardado.
             limpos["sessoes"] = {chave_sessao(papel, "anthropic", ""): sid for papel, sid in antigas.items() if sid and ":" not in papel}

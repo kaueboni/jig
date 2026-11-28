@@ -1,4 +1,4 @@
-"""Comandos da Firma para o Claude Code, instalados no nível do usuário."""
+"""Comandos do Jig para o Claude Code, instalados no nível do usuário."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ def pasta_comandos() -> Path:
 
 
 def conteudo(nome: str) -> str:
-    return resources.files("firma.modelos").joinpath("claude", f"{nome}.md").read_text(encoding="utf-8")
+    return resources.files("jig.modelos").joinpath("claude", f"{nome}.md").read_text(encoding="utf-8")
 
 
 def instalar(forcar: bool = False) -> list[tuple[str, str]]:

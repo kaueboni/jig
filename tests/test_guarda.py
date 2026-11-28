@@ -3,7 +3,7 @@ from pathlib import Path
 import anyio
 import pytest
 
-from firma.guarda import avaliar, hook
+from jig.guarda import avaliar, hook
 
 
 @pytest.mark.parametrize(
@@ -57,8 +57,8 @@ def test_env_bloqueado_ate_para_leitura(tmp_path):
 
 def test_papel_sem_escrita_e_escrita_restrita(tmp_path):
     assert avaliar("Edit", {"file_path": str(tmp_path / "a.py")}, tmp_path, pode_escrever=False) is not None
-    assert avaliar("Write", {"file_path": str(tmp_path / "docs/firma/PRD-001/spec.md")}, tmp_path, escrita_so_em="docs/firma/PRD-001") is None
-    assert avaliar("Write", {"file_path": str(tmp_path / "app.py")}, tmp_path, escrita_so_em="docs/firma/PRD-001") is not None
+    assert avaliar("Write", {"file_path": str(tmp_path / "docs/jig/PRD-001/spec.md")}, tmp_path, escrita_so_em="docs/jig/PRD-001") is None
+    assert avaliar("Write", {"file_path": str(tmp_path / "app.py")}, tmp_path, escrita_so_em="docs/jig/PRD-001") is not None
 
 
 def test_hook_devolve_deny(tmp_path):

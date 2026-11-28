@@ -1,6 +1,6 @@
 import json
 
-from firma.quota import Sonda, para_datetime, resumir, salvar
+from jig.quota import Sonda, para_datetime, resumir, salvar
 
 
 def test_reset_em_segundos_e_milissegundos_dao_o_mesmo_horario():

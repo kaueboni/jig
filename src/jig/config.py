@@ -1,4 +1,4 @@
-"""Leitura do .firma/config.toml de um projeto, com os valores padrão.
+"""Leitura do .jig/config.toml de um projeto, com os valores padrão.
 
 Modelos por papel: `[modelos.tech_lead]`, `[modelos.advisor]`, `[modelos.developer]`,
 `[modelos.auditor]`, cada um com `provider`, `model` e, opcionalmente, `fallback_provider` e
@@ -25,7 +25,7 @@ PADRAO = {
     "partes": [],
     "quota": {"teto_semanal": 0.6, "janela": ""},
     "execucao": {
-        # Modo de permissão das sessões do Claude. As regras da Firma (guarda.py) valem em qualquer modo.
+        # Modo de permissão das sessões do Claude. As regras do Jig (guarda.py) valem em qualquer modo.
         "permissao": "bypassPermissions",
         "rodadas": 3,
     },
@@ -79,7 +79,7 @@ def _modelos(dados: dict) -> dict:
 
 
 def carregar(raiz: Path) -> dict:
-    caminho = raiz / ".firma" / "config.toml"
+    caminho = raiz / ".jig" / "config.toml"
     dados = tomllib.loads(caminho.read_text(encoding="utf-8-sig"))
     final: dict = {}
     for secao, padrao in PADRAO.items():

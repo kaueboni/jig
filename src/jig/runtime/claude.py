@@ -7,9 +7,9 @@ from typing import Callable
 
 import anyio
 
-from firma.runtime import erros
-from firma.runtime.base import Feed, Pedido, Quota, Resposta, caminho_curto
-from firma.trava import renovar_trava
+from jig.runtime import erros
+from jig.runtime.base import Feed, Pedido, Quota, Resposta, caminho_curto
+from jig.trava import renovar_trava
 
 
 def _resumo_ferramenta(nome: str, entrada: dict, cwd) -> str:
@@ -48,7 +48,7 @@ async def _uma_vez(pedido: Pedido, registro: Callable, quota: Quota, detalhe: bo
         query,
     )
 
-    from firma.guarda import hook
+    from jig.guarda import hook
 
     resposta = Resposta(provider="anthropic", modelo=pedido.modelo or "")
     status_http: int | None = None

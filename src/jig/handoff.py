@@ -1,8 +1,8 @@
 """Handoff determinístico: o que o próximo agente precisa saber ao pegar uma tarefa no meio.
 
 Usado quando um papel troca de provedor (quota do Claude → Gemini) ou quando uma tarefa
-interrompida é retomada. Montado pela Firma a partir do git e do estado, nunca pelo modelo.
-Salvo em .firma/estado/<PRD>-handoff.md, fora da worktree (não suja o diff nem entra em commit).
+interrompida é retomada. Montado pelo Jig a partir do git e do estado, nunca pelo modelo.
+Salvo em .jig/estado/<PRD>-handoff.md, fora da worktree (não suja o diff nem entra em commit).
 """
 
 from __future__ import annotations
@@ -10,15 +10,15 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from firma import gitops
-from firma.estado import EstadoPrd
+from jig import gitops
+from jig.estado import EstadoPrd
 
 LIMITE_DIFF = 12_000
 _SEGREDO = re.compile(r"(?im)^([+-].*\b(api[_-]?key|secret|token|password|senha)\b\s*[:=]).*$")
 
 
 def _sem_segredos(texto: str) -> str:
-    return _SEGREDO.sub(r"\1 [omitido pela Firma]", texto)
+    return _SEGREDO.sub(r"\1 [omitido pelo Jig]", texto)
 
 
 def montar(
@@ -32,7 +32,7 @@ def montar(
     status = gitops.status_curto(wt) or "(nenhuma alteração pendente)"
     diff = gitops.diff(wt, limite=LIMITE_DIFF) if status != "(nenhuma alteração pendente)" else ""
     linhas = [
-        "## Handoff da Firma",
+        "## Handoff do Jig",
         "",
         f"Motivo: {motivo}.",
         f"PRD: {prd_id} · branch `{branch}` · worktree `{wt}` · último commit {gitops.sha_atual(wt) or '?'}",
@@ -56,7 +56,7 @@ def montar(
 
 
 def salvar(raiz: Path, prd_id: str, texto: str) -> Path:
-    caminho = raiz / ".firma" / "estado" / f"{prd_id}-handoff.md"
+    caminho = raiz / ".jig" / "estado" / f"{prd_id}-handoff.md"
     caminho.parent.mkdir(parents=True, exist_ok=True)
     caminho.write_text(texto, encoding="utf-8")
     return caminho

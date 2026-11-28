@@ -1,7 +1,7 @@
-"""As regras que valem para todo agente da Firma, aplicadas em código antes de cada ferramenta.
+"""As regras que valem para todo agente do Jig, aplicadas em código antes de cada ferramenta.
 
 No Claude roda como hook PreToolUse do Agent SDK; no OpenCode as mesmas regras vão para o
-plugin da Firma (exportadas por `regras_para_plugin`). O modelo não tem como esquecer ou contornar.
+plugin do Jig (exportadas por `regras_para_plugin`). O modelo não tem como esquecer ou contornar.
 """
 
 from __future__ import annotations
@@ -10,11 +10,11 @@ import re
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 COMANDOS_PROIBIDOS = [
-    (r"\bgit\s+push\b", "push é feito pela Firma, nunca pelo agente"),
-    (r"\bgit\s+commit\b", "o commit é feito pela Firma depois da auditoria"),
+    (r"\bgit\s+push\b", "push é feito pelo Jig, nunca pelo agente"),
+    (r"\bgit\s+commit\b", "o commit é feito pelo Jig depois da auditoria"),
     (r"\bgit\s+(reset\s+--hard|clean|checkout|switch|rebase|merge|stash|branch\s+-[dD])\b", "comando git que muda branch ou descarta trabalho"),
     (r"\brm\s+-[a-zA-Z]*r[a-zA-Z]*f|\brm\s+-[a-zA-Z]*f[a-zA-Z]*r|Remove-Item\b.*-Recurse", "remoção recursiva"),
-    (r"\bgh\s", "o GitHub é usado só pela Firma"),
+    (r"\bgh\s", "o GitHub é usado só pelo Jig"),
     (r"(curl|wget|iwr|Invoke-WebRequest)\b.*\|\s*(sh|bash|iex|python)", "baixar e executar script"),
     (r"\b(npm|pnpm|yarn|bun)\s+(publish|login)\b|\btwine\b|\buv\s+publish\b", "publicação de pacote"),
     (
@@ -81,30 +81,30 @@ def avaliar(
         comando = str(entrada.get("command", ""))
         for padrao, motivo in COMANDOS_PROIBIDOS:
             if re.search(padrao, comando, re.IGNORECASE):
-                return f"Bloqueado pela Firma: {motivo}."
+                return f"Bloqueado pelo Jig: {motivo}."
         return None
 
     caminhos = [str(entrada[c]) for c in CAMPOS_DE_CAMINHO if entrada.get(c)]
     for caminho in caminhos:
         if _e_env(caminho):
-            return "Bloqueado pela Firma: arquivos .env podem ter segredos."
+            return "Bloqueado pelo Jig: arquivos .env podem ter segredos."
         if _CREDENCIAIS.search(str(_absoluto(caminho, raiz))):
-            return "Bloqueado pela Firma: credenciais dos agentes."
+            return "Bloqueado pelo Jig: credenciais dos agentes."
 
     if ferramenta in FERRAMENTAS_DE_ESCRITA:
         if not pode_escrever:
-            return "Bloqueado pela Firma: este papel não edita arquivos."
+            return "Bloqueado pelo Jig: este papel não edita arquivos."
         for caminho in caminhos:
             for pasta in SEMPRE_PROIBIDO:
                 if _dentro_logico(caminho, raiz, pasta):
-                    return f"Bloqueado pela Firma: ninguém escreve em {pasta}/."
+                    return f"Bloqueado pelo Jig: ninguém escreve em {pasta}/."
             if not _dentro(caminho, raiz):
-                return "Bloqueado pela Firma: só é permitido escrever dentro da worktree da feature."
+                return "Bloqueado pelo Jig: só é permitido escrever dentro da worktree da feature."
             if escrita_so_em and not _dentro(caminho, raiz / escrita_so_em):
-                return f"Bloqueado pela Firma: este papel só escreve em {escrita_so_em}/."
+                return f"Bloqueado pelo Jig: este papel só escreve em {escrita_so_em}/."
             for pasta in escrita_proibida:
                 if _dentro_logico(caminho, raiz, pasta):
-                    return f"Bloqueado pela Firma: este papel não escreve em {pasta}/."
+                    return f"Bloqueado pelo Jig: este papel não escreve em {pasta}/."
     return None
 
 

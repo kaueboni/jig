@@ -1,4 +1,4 @@
-"""O turno da Firma: pega PRDs prontos e leva cada um até um PR em rascunho.
+"""O turno do Jig: pega PRDs prontos e leva cada um até um PR em rascunho.
 
 As regras do processo (ordem, rodadas, paradas, quota, fallback, commits, push) são código aqui.
 Os modelos só fazem o que precisa de inteligência: spec, código, auditoria e conselho.
@@ -14,13 +14,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Awaitable, Callable
 
-from firma import gitops, handoff as handoffmod, notificacao, prd as prdmod
-from firma.config import modelo_do_papel, SECOES_PAPEL
-from firma.estado import EstadoCorrompido, EstadoPrd
-from firma.registro import home_firma
-from firma.runtime import erros
-from firma.runtime.base import Pedido, Quota, Resposta
-from firma.trava import (  # noqa: F401  (reexportados para a CLI e os testes)
+from jig import gitops, handoff as handoffmod, notificacao, prd as prdmod
+from jig.config import modelo_do_papel, SECOES_PAPEL
+from jig.estado import EstadoCorrompido, EstadoPrd
+from jig.registro import home_jig
+from jig.runtime import erros
+from jig.runtime.base import Pedido, Quota, Resposta
+from jig.trava import (  # noqa: F401  (reexportados para a CLI e os testes)
     arquivo_parar,
     arquivo_trava,
     criar_trava,
@@ -46,7 +46,7 @@ SKILLS = (
 
 
 def salvar_quota(q: Quota) -> None:
-    caminho = home_firma() / "quota.json"
+    caminho = home_jig() / "quota.json"
     caminho.parent.mkdir(parents=True, exist_ok=True)
     dados = {**q.__dict__, "em": datetime.now().isoformat(timespec="seconds")}
     caminho.write_text(json.dumps(dados, ensure_ascii=False), encoding="utf-8")
@@ -54,7 +54,7 @@ def salvar_quota(q: Quota) -> None:
 
 def ler_quota() -> dict:
     try:
-        return json.loads((home_firma() / "quota.json").read_text(encoding="utf-8"))
+        return json.loads((home_jig() / "quota.json").read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return {}
 
@@ -84,7 +84,7 @@ def dentro_da_janela(janela: str, agora: datetime | None = None) -> bool:
 
 
 def _prompt_techlead(prd_texto: str, docs: str, partes: list[dict]) -> str:
-    return f"""Você é o tech-lead da Firma. Leia o PRD abaixo e o código do repositório, e escreva dois arquivos:
+    return f"""Você é o tech-lead do Jig. Leia o PRD abaixo e o código do repositório, e escreva dois arquivos:
 
 1. `{docs}/spec.md`: a spec técnica. Como a feature vai ser feita neste código: arquivos que mudam, contratos (entradas e saídas de funções, APIs, eventos), riscos e o que os testes precisam cobrir. Curta e concreta.
 2. `{docs}/plano.md`: as tarefas, na ordem, cada uma pequena o bastante para um developer fazer e testar sozinho. Use EXATAMENTE este formato, uma linha por tarefa, seguida de 1 a 3 linhas explicando:
@@ -108,7 +108,7 @@ def _prompt_correcao_spec(docs: str, parecer: str) -> str:
 
 
 def _prompt_revisao_spec(prd_texto: str, docs: str) -> str:
-    return f"""Você é o advisor da Firma e decide em nome do dono do projeto. Revise `{docs}/spec.md` e `{docs}/plano.md` contra o PRD abaixo e o código. Você só lê: não edita arquivos nem roda comandos.
+    return f"""Você é o advisor do Jig e decide em nome do dono do projeto. Revise `{docs}/spec.md` e `{docs}/plano.md` contra o PRD abaixo e o código. Você só lê: não edita arquivos nem roda comandos.
 
 {SKILLS}
 
@@ -122,13 +122,13 @@ PRD:
 
 def _prompt_developer(tarefa: tuple[str, str, bool], docs: str, partes: list[dict], retorno: str | None) -> str:
     tid, titulo, _ = tarefa
-    base = f"""Você é o developer da Firma. Implemente SOMENTE a tarefa {tid} ("{titulo}") de `{docs}/plano.md`, seguindo `{docs}/spec.md` e o PRD em `{docs}/prd.md`.
+    base = f"""Você é o developer do Jig. Implemente SOMENTE a tarefa {tid} ("{titulo}") de `{docs}/plano.md`, seguindo `{docs}/spec.md` e o PRD em `{docs}/prd.md`.
 
 {SKILLS}
 
 Use TDD: escreva ou ajuste o teste primeiro, veja falhar, implemente, veja passar. Rode os testes e o lint das partes que você mexer: {json.dumps(partes, ensure_ascii=False)}.
 
-Não faça commit, push nem mude de branch (a Firma faz isso). Não instale dependência nova. Não mexa em tarefas futuras, em `{docs}/`, em `.claude/` nem em `.opencode/`. Termine com um resumo de 3 a 5 linhas do que mudou."""
+Não faça commit, push nem mude de branch (o Jig faz isso). Não instale dependência nova. Não mexa em tarefas futuras, em `{docs}/`, em `.claude/` nem em `.opencode/`. Termine com um resumo de 3 a 5 linhas do que mudou."""
     if retorno:
         base += f"\n\nA rodada anterior desta tarefa foi recusada. Corrija exatamente isto:\n{retorno}"
     return base
@@ -136,13 +136,13 @@ Não faça commit, push nem mude de branch (a Firma faz isso). Não instale depe
 
 def _prompt_auditor(tarefa: tuple[str, str, bool], docs: str, diff: str, verificacoes: str) -> str:
     tid, titulo, _ = tarefa
-    return f"""Você é o auditor da Firma. Audite a tarefa {tid} ("{titulo}") de `{docs}/plano.md`, contra `{docs}/spec.md` e `{docs}/prd.md`. Você só lê: não edita arquivos nem roda comandos (a Firma já rodou os testes e o lint).
+    return f"""Você é o auditor do Jig. Audite a tarefa {tid} ("{titulo}") de `{docs}/plano.md`, contra `{docs}/spec.md` e `{docs}/prd.md`. Você só lê: não edita arquivos nem roda comandos (o Jig já rodou os testes e o lint).
 
 {SKILLS}
 
 Confira: a tarefa foi feita por inteiro e só ela; há teste que prova o comportamento; nada fora do escopo; nada que viole os "Limites do advisor" do PRD (por exemplo, dependência nova); código legível e coerente com o resto do projeto.
 
-Verificações que a Firma já rodou:
+Verificações que o Jig já rodou:
 {verificacoes}
 
 Mudanças da tarefa:
@@ -154,7 +154,7 @@ Se reprovar, liste só os itens críticos ou importantes, cada um com a correç�
 def _prompt_diagnostico(tarefa: tuple[str, str, bool], docs: str, historico: list[str]) -> str:
     tid, titulo, _ = tarefa
     pareceres = "\n\n---\n\n".join(historico)
-    return f"""Você é o advisor da Firma. A tarefa {tid} ("{titulo}") de `{docs}/plano.md` foi recusada em todas as rodadas. Leia os pareceres abaixo e o código atual na worktree (só leitura), e diga em até 10 linhas: a causa raiz e a correção que o developer deve fazer. Se a tarefa for impossível sem algo que você não pode decidir (mudança irreversível, dependência nova, algo fora do PRD), comece a resposta com "BLOQUEIO:" e explique.
+    return f"""Você é o advisor do Jig. A tarefa {tid} ("{titulo}") de `{docs}/plano.md` foi recusada em todas as rodadas. Leia os pareceres abaixo e o código atual na worktree (só leitura), e diga em até 10 linhas: a causa raiz e a correção que o developer deve fazer. Se a tarefa for impossível sem algo que você não pode decidir (mudança irreversível, dependência nova, algo fora do PRD), comece a resposta com "BLOQUEIO:" e explique.
 
 {SKILLS}
 
@@ -204,7 +204,7 @@ class Turno:
     quota: Quota
     rodar_sessao: RodarSessao
     sem_pr: bool = False
-    # provedores sem quota neste `firma run` (compartilhado entre projetos)
+    # provedores sem quota neste `jig run` (compartilhado entre projetos)
     esgotados: set[str] = field(default_factory=set)
     _ctx: _Contexto | None = None
 
@@ -216,7 +216,7 @@ class Turno:
         notificacao.avisar(titulo, texto, abrir, urgente, cfg=self.cfg, evento=evento)
 
     def _inbox_uri(self) -> str:
-        return (self.raiz / ".firma" / "INBOX.md").resolve().as_uri()
+        return (self.raiz / ".jig" / "INBOX.md").resolve().as_uri()
 
     def _teto_atingido(self) -> str | None:
         teto = float(self.cfg["quota"].get("teto_semanal", 0.6))
@@ -238,7 +238,7 @@ class Turno:
 
     def checar_limites(self) -> None:
         if arquivo_parar().exists():
-            raise Pausa("parada pedida (firma parar)")
+            raise Pausa("parada pedida (jig parar)")
         if not dentro_da_janela(self.cfg["quota"].get("janela", "")):
             raise Pausa("fora da janela configurada")
         motivo = self._teto_atingido()
@@ -310,7 +310,7 @@ class Turno:
                 if proximos:
                     self.registro(
                         f"limite do provedor {provider} atingido em {papel}; alternando para {proximos[0][0]}/{proximos[0][1]}",
-                        prd=prd_id, papel="firma",
+                        prd=prd_id, papel="jig",
                     )
                     self._avisar("quota", f"{prd_id}: {provider} sem quota", f"{papel} segue em {proximos[0][0]}/{proximos[0][1]}")
                 trocou_de = provider
@@ -328,7 +328,7 @@ class Turno:
         itens = "\n".join(f"- [{'x' if t in estado.feitas else ' '}] {t}: {titulo}" for t, titulo, _ in lista)
         decisoes = "\n".join(f"- {d}" for d in estado.decisoes) or "- nenhuma"
         corpo = (
-            f"PR aberto pela **Firma** a partir do {p.id}. Spec, plano e PRD em `docs/firma/{p.id}/`.\n\n"
+            f"PR aberto pelo **Jig** a partir do {p.id}. Spec, plano e PRD em `docs/jig/{p.id}/`.\n\n"
             f"## Tarefas\n{itens}\n\n## Decisões do advisor\n{decisoes}\n"
         )
         if nota:
@@ -339,7 +339,7 @@ class Turno:
         """Desfaz o que um papel sem escrita (ou com escrita restrita) mexeu fora do permitido."""
         desfeitos = gitops.restaurar(wt, retrato, permitido)
         if desfeitos:
-            self.registro(f"{papel} alterou o que não podia; desfeito: {', '.join(desfeitos[:10])}", prd=prd_id, papel="firma")
+            self.registro(f"{papel} alterou o que não podia; desfeito: {', '.join(desfeitos[:10])}", prd=prd_id, papel="jig")
 
     async def _techlead(self, p, wt, docs, estado, prompt) -> list[tuple[str, str, bool]]:
         retrato = gitops.foto(wt)
@@ -393,15 +393,15 @@ class Turno:
         except EstadoCorrompido as e:
             prdmod.mudar_status(caminho_prd, "estacionado")
             _inbox(self.raiz, p.id, str(e))
-            self.registro(f"estacionado: {e}", prd=p.id, papel="firma")
+            self.registro(f"estacionado: {e}", prd=p.id, papel="jig")
             self._avisar("estacionado", f"{p.id} estacionado", str(e), abrir=self._inbox_uri(), urgente=True)
             return "estacionado"
         base = self.cfg["projeto"].get("branch_principal") or "main"
         github = (self.cfg["projeto"].get("github") or "").strip()
         usar_pr = bool(github) and not self.sem_pr
-        branch = f"firma/{p.id}"
-        docs = f"docs/firma/{p.id}"
-        log = lambda texto, papel="firma": self.registro(texto, prd=p.id, papel=papel)  # noqa: E731
+        branch = f"jig/{p.id}"
+        docs = f"docs/jig/{p.id}"
+        log = lambda texto, papel="jig": self.registro(texto, prd=p.id, papel=papel)  # noqa: E731
 
         prdmod.mudar_status(caminho_prd, "em-execucao")
         lista: list[tuple[str, str, bool]] = []
@@ -419,7 +419,7 @@ class Turno:
 
             if estado.fase == "spec":
                 lista = await self._fase_spec(p, wt, docs, estado, prd_texto, log)
-                gitops.commit(wt, f"docs({p.id}): spec e plano\n\nGerado pela Firma.")
+                gitops.commit(wt, f"docs({p.id}): spec e plano\n\nGerado pelo Jig.")
                 estado.fase = "tarefas"
                 estado.salvar(self.raiz, p.id)
                 if usar_pr:
@@ -436,7 +436,7 @@ class Turno:
                 log(f"{tid}: {titulo}")
                 await self._fazer_tarefa(p, wt, docs, tarefa, estado)
                 _marcar_feita(wt / docs / "plano.md", tid)
-                sha = gitops.commit(wt, f"feat({p.id}): {tid} — {titulo}\n\nGerado pela Firma.")
+                sha = gitops.commit(wt, f"feat({p.id}): {tid} — {titulo}\n\nGerado pelo Jig.")
                 estado.feitas.append(tid)
                 estado.limpar_tarefa()
                 estado.salvar(self.raiz, p.id)
@@ -467,10 +467,10 @@ class Turno:
             return self._estacionar(p, caminho_prd, estado, wt, usar_pr, lista, str(e), log)
         except Exception as e:  # erro inesperado: não derruba o turno, estaciona com o detalhe
             detalhe = traceback.format_exc()
-            self.registro(f"erro inesperado: {type(e).__name__}: {e}", prd=p.id, papel="firma", traceback=detalhe)
+            self.registro(f"erro inesperado: {type(e).__name__}: {e}", prd=p.id, papel="jig", traceback=detalhe)
             return self._estacionar(
                 p, caminho_prd, estado, wt, usar_pr, lista,
-                f"Erro inesperado na Firma ({type(e).__name__}: {e}). Detalhe no log de ~/.firma/logs.", log,
+                f"Erro inesperado no Jig ({type(e).__name__}: {e}). Detalhe no log de ~/.jig/logs.", log,
             )
         except BaseException as e:  # Ctrl+C ou cancelamento: devolve o PRD para a fila e sai
             estado.salvar(self.raiz, p.id)
@@ -507,7 +507,7 @@ class Turno:
         historico = list(estado.historico_rodadas)
         handoff_pendente = "retomando uma tarefa interrompida" if retomada and gitops.tem_mudancas_codigo(wt, docs) else None
         if retomada:
-            self.registro(f"{tid}: retomando na rodada {estado.rodada_atual}", prd=p.id, papel="firma")
+            self.registro(f"{tid}: retomando na rodada {estado.rodada_atual}", prd=p.id, papel="jig")
 
         def guardar(rodada: int) -> None:
             estado.rodada_atual, estado.ultimo_retorno, estado.historico_rodadas = rodada, retorno, list(historico)
@@ -547,7 +547,7 @@ class Turno:
             verificacoes = gitops.rodar_verificacoes(wt, self.partes, enquanto=renovar_trava)
             texto_verif = _texto_verificacoes(verificacoes)
             if any(not v.ok for v in verificacoes):
-                self.registro(f"verificações falharam (rodada {rodada})", prd=p.id, papel="firma")
+                self.registro(f"verificações falharam (rodada {rodada})", prd=p.id, papel="jig")
                 retorno = f"As verificações falharam:\n{texto_verif}"
                 historico.append(f"Rodada {rodada}: verificações falharam.\n{texto_verif[-1500:]}")
                 rodada += 1
@@ -595,7 +595,7 @@ def _anotar(arquivo: Path, titulo: str, texto: str) -> None:
 
 
 def _inbox(raiz: Path, prd_id: str, motivo: str) -> None:
-    caminho = raiz / ".firma" / "INBOX.md"
+    caminho = raiz / ".jig" / "INBOX.md"
     caminho.parent.mkdir(parents=True, exist_ok=True)
     with caminho.open("a", encoding="utf-8") as f:
         f.write(f"\n## {prd_id} — {datetime.now():%d/%m %H:%M}\n\n{motivo}\n")
@@ -606,14 +606,14 @@ def dependencias_ok(raiz: Path, p: prdmod.Prd, backlog: Path) -> tuple[bool, str
         caminho = prdmod.encontrar(backlog, str(dep))
         if caminho is None:
             return False, f"depende de {dep}, que não está no backlog"
-        if not gitops.pr_mergeado(raiz, f"firma/{dep}"):
+        if not gitops.pr_mergeado(raiz, f"jig/{dep}"):
             return False, f"esperando o merge do PR de {dep}"
     return True, ""
 
 
 def fila(raiz: Path) -> list[Path]:
     """PRDs prontos (inclui os pausados, que voltam como pronto), por prioridade e id."""
-    backlog = raiz / ".firma" / "backlog"
+    backlog = raiz / ".jig" / "backlog"
     # Um PRD em "em-execucao" quando nenhum turno está rodando ficou órfão (queda, Ctrl+C):
     # volta para a fila e retoma do estado salvo.
     prds = [p for p in prdmod.listar(backlog) if p.status in ("pronto", "em-execucao")]
@@ -632,10 +632,10 @@ async def rodar_turno(
     sem_pr: bool = False,
 ) -> dict:
     """Passa por todos os projetos registrados (ou um só) até a fila acabar ou um limite parar."""
-    from firma import config, registro as reg
+    from jig import config, registro as reg
 
     if trava_ativa():
-        raise RuntimeError("já existe um `firma run` rodando nesta máquina (veja `firma status`)")
+        raise RuntimeError("já existe um `jig run` rodando nesta máquina (veja `jig status`)")
     criar_trava()
     arquivo_parar().unlink(missing_ok=True)
 
@@ -649,13 +649,13 @@ async def rodar_turno(
             if projeto and proj["nome"] != projeto:
                 continue
             raiz = Path(proj["caminho"])
-            if not (raiz / ".firma" / "config.toml").exists():
-                registro(f"projeto {proj['nome']} sem .firma/config.toml, pulado")
+            if not (raiz / ".jig" / "config.toml").exists():
+                registro(f"projeto {proj['nome']} sem .jig/config.toml, pulado")
                 continue
             cfg = config.carregar(raiz)
             cfg_aviso = cfg
             turno = Turno(raiz, cfg, registro, quota, rodar_sessao, sem_pr, esgotados)
-            backlog = raiz / ".firma" / "backlog"
+            backlog = raiz / ".jig" / "backlog"
             for caminho in fila(raiz):
                 if max_prds is not None and feitos >= max_prds:
                     return resumo

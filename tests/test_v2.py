@@ -1,20 +1,20 @@
-"""Firma v2: revisão dupla da spec, fallback Claude → Gemini, handoff, retomada, estado v2, skills."""
+"""revisão dupla da spec, fallback Claude → Gemini, handoff, retomada, estado v2, skills."""
 
 import json
 
 import anyio
 import pytest
 
-from firma import config, executor, gitops, prd
-from firma.estado import EstadoCorrompido, EstadoPrd
-from firma.guarda import avaliar
-from firma.runtime import erros
-from firma.runtime.base import Resposta
+from jig import config, executor, gitops, prd
+from jig.estado import EstadoCorrompido, EstadoPrd
+from jig.guarda import avaliar
+from jig.runtime import erros
+from jig.runtime.base import Resposta
 
 from test_executor import Roteiro, _git, _rodar, _sem_fallback, projeto  # noqa: F401
 
-INBOX = ".firma/INBOX.md"
-BACKLOG = ".firma/backlog/PRD-001-carrinho.md"
+INBOX = ".jig/INBOX.md"
+BACKLOG = ".jig/backlog/PRD-001-carrinho.md"
 
 
 # ---------------------------------------------------------------- spec
@@ -74,8 +74,8 @@ def test_anotacao_do_advisor_nao_mascara_rodada_vazia(projeto):
     assert resumo["estacionado"] == ["app/PRD-001"]
     assert "auditor" not in roteiro.chamadas and roteiro.chamadas.count("developer") == 4
     # o diagnóstico foi anotado em decisoes.md, mas a rodada final continua sem mudança de código
-    wt = projeto / ".firma" / "worktrees" / "PRD-001"
-    assert "Diagnóstico da T1" in (wt / "docs/firma/PRD-001/decisoes.md").read_text(encoding="utf-8")
+    wt = projeto / ".jig" / "worktrees" / "PRD-001"
+    assert "Diagnóstico da T1" in (wt / "docs/jig/PRD-001/decisoes.md").read_text(encoding="utf-8")
 
 
 def test_auditor_que_escreve_e_desfeito(projeto):
@@ -86,7 +86,7 @@ def test_auditor_que_escreve_e_desfeito(projeto):
             return await super().__call__(pedido, quota)
 
     _rodar(AuditorIntrometido())
-    wt = projeto / ".firma" / "worktrees" / "PRD-001"
+    wt = projeto / ".jig" / "worktrees" / "PRD-001"
     log = gitops.git(wt, "log", "--name-only", "--format=")
     assert "intruso.py" not in log and "mudanca_1.py" in log
 
@@ -109,7 +109,7 @@ def test_retomada_exata_da_rodada(projeto):
     _rodar(roteiro)
     dev = next(p for p in roteiro.pedidos if p.papel == "developer")
     assert "falta teste" in dev.prompt  # retoma com o retorno da rodada anterior
-    assert "Handoff da Firma" in dev.prompt  # e com o handoff (a worktree tinha mudança pendente)
+    assert "Handoff do Jig" in dev.prompt  # e com o handoff (a worktree tinha mudança pendente)
     assert EstadoPrd.carregar(projeto, "PRD-001").feitas == ["T1", "T2"]
 
 
@@ -134,18 +134,18 @@ def test_quota_do_claude_aciona_fallback_com_handoff(projeto):
     assert resumo["estacionado"] == ["app/PRD-001"]  # sem GitHub: termina estacionado com tudo pronto
     google = [p for p in roteiro.pedidos if p.provider == "google"]
     assert google and google[0].papel == "developer"
-    assert "Handoff da Firma" in google[0].prompt and "parcial.py" in google[0].prompt
+    assert "Handoff do Jig" in google[0].prompt and "parcial.py" in google[0].prompt
     assert google[0].resume is None  # sessão nunca reaproveitada entre provedores
     devs_google = [p for p in google if p.papel == "developer"]
     assert devs_google[1].resume == "s-dev"  # no fallback, retoma a própria sessão do Gemini
-    assert "Handoff da Firma" not in devs_google[1].prompt
+    assert "Handoff do Jig" not in devs_google[1].prompt
     # depois de esgotar, o resto do turno vai direto para o fallback
     depois = roteiro.pedidos[roteiro.pedidos.index(google[0]):]
     assert all(p.provider == "google" for p in depois)
     assert any("alternando para google/" in e for e in eventos)
-    wt = projeto / ".firma" / "worktrees" / "PRD-001"
+    wt = projeto / ".jig" / "worktrees" / "PRD-001"
     assert "parcial.py" in gitops.git(wt, "log", "--name-only", "--format=")  # trabalho parcial preservado
-    assert (projeto / ".firma" / "estado" / "PRD-001-handoff.md").exists()
+    assert (projeto / ".jig" / "estado" / "PRD-001-handoff.md").exists()
 
 
 def test_quota_sem_fallback_pausa(projeto):
@@ -232,8 +232,8 @@ def test_estado_corrompido_estaciona(projeto):
 
 
 def _cfg(tmp_path, texto):
-    (tmp_path / ".firma").mkdir()
-    (tmp_path / ".firma" / "config.toml").write_text(texto, encoding="utf-8")
+    (tmp_path / ".jig").mkdir()
+    (tmp_path / ".jig" / "config.toml").write_text(texto, encoding="utf-8")
     return config.carregar(tmp_path)
 
 
@@ -263,7 +263,7 @@ def test_init_gera_config_por_papel(projeto):
 
 
 def test_guarda_v2(tmp_path):
-    docs = "docs/firma/PRD-001"
+    docs = "docs/jig/PRD-001"
     assert avaliar("Write", {"file_path": str(tmp_path / ".claude/skills/x/SKILL.md")}, tmp_path) is not None
     assert avaliar("Edit", {"file_path": str(tmp_path / ".opencode/x")}, tmp_path) is not None
     assert avaliar("Write", {"file_path": str(tmp_path / ".git/config")}, tmp_path) is not None
@@ -320,7 +320,7 @@ def test_foto_e_restaurar(projeto):
 
 
 def test_renovacao_da_trava(projeto, monkeypatch):
-    from firma import trava
+    from jig import trava
 
     trava.criar_trava()
     import os, time

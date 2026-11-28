@@ -1,6 +1,6 @@
-"""Lista global de projetos da Firma (em ~/.firma/projetos.json).
+"""Lista global de projetos do Jig (em ~/.jig/projetos.json).
 
-A quota é da conta, não do projeto: um registro único deixa a Firma dividir
+A quota é da conta, não do projeto: um registro único deixa o Jig dividir
 o mesmo orçamento entre todos os projetos desta máquina.
 """
 
@@ -12,12 +12,12 @@ from datetime import datetime
 from pathlib import Path
 
 
-def home_firma() -> Path:
-    return Path(os.environ.get("FIRMA_HOME") or Path.home() / ".firma")
+def home_jig() -> Path:
+    return Path(os.environ.get("JIG_HOME") or Path.home() / ".jig")
 
 
 def _arquivo() -> Path:
-    return home_firma() / "projetos.json"
+    return home_jig() / "projetos.json"
 
 
 def listar() -> list[dict]:

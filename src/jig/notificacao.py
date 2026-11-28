@@ -12,7 +12,7 @@ você clicar. No Windows isso é o cenário "lembrete" do toast, com botões Abr
 urgência crítica sem tempo de expirar. No macOS quem decide é o sistema: em Ajustes > Notificações,
 mude o estilo do app do terminal (ou do terminal-notifier) para "Alertas".
 
-Desligar: `[notificacao] desktop = false` no `.firma/config.toml`, ou `FIRMA_NOTIFICAR=0` no ambiente.
+Desligar: `[notificacao] desktop = false` no `.jig/config.toml`, ou `JIG_NOTIFICAR=0` no ambiente.
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ _envio: Envio | None = None
 
 
 def ligada(cfg: dict | None, evento: str) -> bool:
-    if os.environ.get("FIRMA_NOTIFICAR", "").strip().lower() in ("0", "false", "nao", "não", "off"):
+    if os.environ.get("JIG_NOTIFICAR", "").strip().lower() in ("0", "false", "nao", "não", "off"):
         return False
     n = (cfg or {}).get("notificacao") or {}
     if not n.get("desktop", True):
@@ -103,7 +103,7 @@ def xml_toast(titulo: str, texto: str, abrir: str | None, fixo: bool = False) ->
         acoes = f'<actions>{abrir_botao}<action content="Dispensar" activationType="system" arguments="dismiss"/></actions>'
     return (
         f"<toast{atributos}><visual><binding template=\"ToastGeneric\">"
-        f"<text>{escape('Firma · ' + titulo)}</text><text>{escape(texto)}</text>"
+        f"<text>{escape('Jig · ' + titulo)}</text><text>{escape(texto)}</text>"
         f"</binding></visual>{acoes}</toast>"
     )
 
@@ -128,14 +128,14 @@ def comando_windows(titulo: str, texto: str, abrir: str | None, fixo: bool = Fal
 
 def comando_mac(titulo: str, texto: str, abrir: str | None) -> list[str]:
     if shutil.which("terminal-notifier"):
-        cmd = ["terminal-notifier", "-title", "Firma", "-subtitle", titulo, "-message", texto, "-sound", "default"]
+        cmd = ["terminal-notifier", "-title", "Jig", "-subtitle", titulo, "-message", texto, "-sound", "default"]
         return cmd + (["-open", abrir] if abrir else [])
     aspas = lambda s: '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'  # noqa: E731
-    return ["osascript", "-e", f'display notification {aspas(texto)} with title "Firma" subtitle {aspas(titulo)}']
+    return ["osascript", "-e", f'display notification {aspas(texto)} with title "Jig" subtitle {aspas(titulo)}']
 
 
 def comando_linux(titulo: str, texto: str, urgente: bool, fixo: bool = False) -> list[str] | None:
     if not shutil.which("notify-send"):
         return None
-    cmd = ["notify-send", "-a", "Firma", "-u", "critical" if urgente or fixo else "normal"]
-    return cmd + (["-t", "0"] if fixo else []) + [f"Firma · {titulo}", texto]
+    cmd = ["notify-send", "-a", "Jig", "-u", "critical" if urgente or fixo else "normal"]
+    return cmd + (["-t", "0"] if fixo else []) + [f"Jig · {titulo}", texto]

@@ -1,4 +1,4 @@
-"""Git, testes e GitHub: tudo o que a Firma faz por conta própria, sem modelo."""
+"""Git, testes e GitHub: tudo o que o Jig faz por conta própria, sem modelo."""
 
 from __future__ import annotations
 
@@ -40,9 +40,9 @@ def git(cwd: Path, *args: str, checar: bool = True) -> str:
 
 
 def preparar_worktree(raiz: Path, prd_id: str, base: str) -> Path:
-    """Cria (ou reaproveita) a worktree .firma/worktrees/<PRD> na branch firma/<PRD>."""
-    destino = raiz / ".firma" / "worktrees" / prd_id
-    branch = f"firma/{prd_id}"
+    """Cria (ou reaproveita) a worktree .jig/worktrees/<PRD> na branch jig/<PRD>."""
+    destino = raiz / ".jig" / "worktrees" / prd_id
+    branch = f"jig/{prd_id}"
     if (destino / ".git").exists():
         return destino
     destino.parent.mkdir(parents=True, exist_ok=True)
@@ -124,7 +124,7 @@ def tem_mudancas(wt: Path) -> bool:
 
 
 def tem_mudancas_codigo(wt: Path, docs: str) -> bool:
-    """Mudanças fora de docs/firma/<PRD>/: a anotação do advisor em decisoes.md não conta como código."""
+    """Mudanças fora de docs/jig/<PRD>/: a anotação do advisor em decisoes.md não conta como código."""
     return bool(git(wt, "status", "--porcelain", *_pathspec(wt), f":(exclude,glob){docs}/**"))
 
 

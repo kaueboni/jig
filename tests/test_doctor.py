@@ -1,6 +1,6 @@
 import subprocess
 
-from firma.doctor import FALHA, OK, checar_comando, checar_credencial, checar_python
+from jig.doctor import FALHA, OK, checar_comando, checar_credencial, checar_python
 
 
 def _resultado(code: int, out: str = "") -> subprocess.CompletedProcess:
@@ -43,8 +43,8 @@ def test_comando_ok_usa_primeira_linha():
 def test_checar_opencode(monkeypatch):
     import subprocess as sp
 
-    from firma import doctor
-    from firma.runtime import opencode
+    from jig import doctor
+    from jig.runtime import opencode
 
     monkeypatch.setattr(opencode, "comando_opencode", lambda: None)
     assert doctor.checar_opencode().estado == doctor.FALHA

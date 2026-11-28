@@ -1,4 +1,4 @@
-"""Checagens do ambiente: o que a Firma precisa para rodar nesta máquina."""
+"""Checagens do ambiente: o que o Jig precisa para rodar nesta máquina."""
 
 from __future__ import annotations
 
@@ -61,7 +61,7 @@ def checar_gh(executar: Executor = _executar) -> Checagem:
 
 
 def checar_credencial(env: Mapping[str, str] | None = None) -> Checagem:
-    """A Firma precisa usar a assinatura, nunca uma chave de API cobrada por token.
+    """O Jig precisa usar a assinatura, nunca uma chave de API cobrada por token.
 
     O Claude Code dá prioridade à chave de API quando ela existe no ambiente,
     então uma ANTHROPIC_API_KEY esquecida faria tudo ser cobrado por token.
@@ -76,7 +76,7 @@ def checar_credencial(env: Mapping[str, str] | None = None) -> Checagem:
         )
     if env.get("CLAUDE_CODE_OAUTH_TOKEN"):
         return Checagem("Credencial", OK, "token da assinatura (CLAUDE_CODE_OAUTH_TOKEN)")
-    return Checagem("Credencial", OK, "login do Claude Code (confirme com `firma doctor --quota`)")
+    return Checagem("Credencial", OK, "login do Claude Code (confirme com `jig doctor --quota`)")
 
 
 def checar_sdk() -> Checagem:
@@ -89,7 +89,7 @@ def checar_sdk() -> Checagem:
 
 def checar_opencode(executar: Executor = _executar) -> Checagem:
     """O OpenCode roda os papéis no Gemini (por config ou como fallback quando o Claude fica sem quota)."""
-    from firma.runtime.opencode import OPENCODE_MIN_VERSION, comando_opencode, versao
+    from jig.runtime.opencode import OPENCODE_MIN_VERSION, comando_opencode, versao
 
     minimo = ".".join(map(str, OPENCODE_MIN_VERSION))
     cmd = comando_opencode()
@@ -105,7 +105,7 @@ def checar_opencode(executar: Executor = _executar) -> Checagem:
         return Checagem("OpenCode", AVISO, f"versão não reconhecida: {texto[0]!r}")
     if v < OPENCODE_MIN_VERSION:
         return Checagem("OpenCode", FALHA, f"{texto[0]} é antigo; precisa de {minimo}+ (`opencode upgrade`)")
-    return Checagem("OpenCode", OK, f"{texto[0]} (confira o Gemini com `firma doctor --opencode`)")
+    return Checagem("OpenCode", OK, f"{texto[0]} (confira o Gemini com `jig doctor --opencode`)")
 
 
 def rodar_checagens() -> list[Checagem]:

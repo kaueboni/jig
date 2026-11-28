@@ -1,4 +1,4 @@
-"""Linha de comando da Firma."""
+"""Linha de comando do Jig."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import sys
 import anyio
 import typer
 
-from firma import __version__
+from jig import __version__
 
 # No Windows, quando a saída vai para um pipe (como no shell do Claude Code), o Python usa cp1252
 # e quebra ao imprimir "✓". Forçamos UTF-8 e trocamos o que não couber em vez de falhar.
@@ -16,16 +16,16 @@ for _fluxo in (sys.stdout, sys.stderr):
         _fluxo.reconfigure(encoding="utf-8", errors="replace")
     except (AttributeError, ValueError):
         pass
-from firma.doctor import AVISO, FALHA, OK, rodar_checagens
+from jig.doctor import AVISO, FALHA, OK, rodar_checagens
 
-app = typer.Typer(help="Firma: PRDs entram, PRs saem.", no_args_is_help=True, add_completion=False)
+app = typer.Typer(help="Jig: PRDs entram, PRs saem.", no_args_is_help=True, add_completion=False)
 
 _SIMBOLO = {OK: "✓", AVISO: "!", FALHA: "✗"}
 
 
 def _versao(valor: bool) -> None:
     if valor:
-        typer.echo(f"firma {__version__}")
+        typer.echo(f"jig {__version__}")
         raise typer.Exit()
 
 
@@ -33,7 +33,7 @@ def _versao(valor: bool) -> None:
 def principal(
     versao: bool = typer.Option(False, "--version", callback=_versao, is_eager=True, help="Mostra a versão."),
 ) -> None:
-    """Firma: um time de agentes que transforma PRDs em PRs."""
+    """Jig: um time de agentes que transforma PRDs em PRs."""
 
 
 @app.command()
@@ -45,7 +45,7 @@ def doctor(
         False, "--opencode", help="Sobe o OpenCode e faz uma chamada mínima em cada modelo não-Claude do projeto."
     ),
 ) -> None:
-    """Confere se esta máquina tem o que a Firma precisa."""
+    """Confere se esta máquina tem o que o Jig precisa."""
     checagens = rodar_checagens()
     for c in checagens:
         typer.echo(f" {_SIMBOLO[c.estado]} {c.nome}: {c.detalhe}")
@@ -65,12 +65,12 @@ def doctor(
 def _sondar_opencode() -> bool:
     from pathlib import Path
 
-    from firma import config, projeto
-    from firma.runtime import opencode as oc
+    from jig import config, projeto
+    from jig.runtime import opencode as oc
 
     raiz = projeto.raiz_git(Path.cwd()) or Path.cwd()
     modelos: list[tuple[str, str]] = []
-    if (raiz / ".firma" / "config.toml").exists():
+    if (raiz / ".jig" / "config.toml").exists():
         cfg = config.carregar(raiz)
         for papel in config.SECOES_PAPEL:
             m = config.modelo_do_papel(cfg, papel)
@@ -97,7 +97,7 @@ def _sondar_opencode() -> bool:
             if item["provider"] not in (resultado.get("conectados") or []):
                 typer.echo(f"   Conecte com `opencode auth login` e escolha {item['provider']} (para o Gemini, chave do AI Studio).")
             elif item.get("tipo_erro") == "configuracao":
-                typer.echo(f"   Troque o modelo em .firma/config.toml (`opencode models {item['provider']}` lista os disponíveis).")
+                typer.echo(f"   Troque o modelo em .jig/config.toml (`opencode models {item['provider']}` lista os disponíveis).")
     return tudo_ok
 
 
@@ -106,10 +106,10 @@ def init(
     sim: bool = typer.Option(False, "--sim", "-y", help="Não pede confirmação."),
     forcar: bool = typer.Option(False, "--forcar", help="Reescreve um config.toml que já existe."),
 ) -> None:
-    """Prepara o projeto atual para a Firma: detecta, mostra e cria a pasta .firma/."""
+    """Prepara o projeto atual para o Jig: detecta, mostra e cria a pasta .jig/."""
     from pathlib import Path
 
-    from firma import projeto, registro
+    from jig import projeto, registro
 
     d = projeto.detectar(Path.cwd())
     if d is None:
@@ -118,7 +118,7 @@ def init(
 
     config = d.raiz / projeto.PASTA / "config.toml"
     if config.exists() and not forcar:
-        typer.echo(f"A Firma já está configurada aqui ({config}). Use --forcar para reescrever.")
+        typer.echo(f"O Jig já está configurado aqui ({config}). Use --forcar para reescrever.")
         raise typer.Exit(1)
 
     typer.echo(f"Projeto: {d.nome}  ({d.raiz})")
@@ -133,7 +133,7 @@ def init(
         typer.echo(f"  [{rotulo}] testes: {p.testes or '—'}   lint: {p.lint or '—'}")
     for aviso in d.avisos:
         typer.echo(f" ! {aviso}")
-    typer.echo("\nVai criar .firma/ (config.toml, backlog/, INBOX.md), pôr .firma/ no .gitignore e registrar o projeto.")
+    typer.echo("\nVai criar .jig/ (config.toml, backlog/, INBOX.md), pôr .jig/ no .gitignore e registrar o projeto.")
     typer.echo("Nada no seu código, no CLAUDE.md ou em .claude/ é alterado.")
 
     if not sim and not typer.confirm("Continuar?", default=True):
@@ -144,27 +144,27 @@ def init(
     novo = registro.registrar(d.raiz, d.nome)
     typer.echo(f"\n ✓ {base} criada")
     if mudou_gitignore:
-        typer.echo(" ✓ .firma/ acrescentada ao .gitignore (lembre de commitar essa linha)")
+        typer.echo(" ✓ .jig/ acrescentada ao .gitignore (lembre de commitar essa linha)")
     typer.echo(" ✓ projeto registrado" if novo else " ✓ projeto já estava registrado")
     typer.echo(f"\nRevise {base / 'config.toml'} se algum comando estiver errado.")
-    typer.echo("Próximo passo: `firma claude instalar` (uma vez por máquina) e `/prd <ideia>` no Claude Code.")
+    typer.echo("Próximo passo: `jig claude instalar` (uma vez por máquina) e `/prd <ideia>` no Claude Code.")
 
 
 @app.command()
 def projetos() -> None:
     """Lista os projetos registrados nesta máquina."""
-    from firma import registro
+    from jig import registro
 
     lista = registro.listar()
     if not lista:
-        typer.echo("Nenhum projeto registrado. Rode `firma init` dentro de um repositório.")
+        typer.echo("Nenhum projeto registrado. Rode `jig init` dentro de um repositório.")
         return
     for p in lista:
         typer.echo(f" • {p['nome']}  {p['caminho']}")
 
 
 def _sondar_quota() -> None:
-    from firma.quota import resumir, salvar, sondar
+    from jig.quota import resumir, salvar, sondar
 
     typer.echo("\nSondando a quota (uma chamada mínima pelo Agent SDK)...")
     sonda = anyio.run(sondar)
@@ -177,7 +177,7 @@ def _sondar_quota() -> None:
     typer.echo(f"\nResposta completa salva em {salvar(sonda)}")
 
 
-# ---------------------------------------------------------------- firma prd
+# ---------------------------------------------------------------- jig prd
 
 prd_app = typer.Typer(help="PRDs: criar, conferir e pôr na fila.", no_args_is_help=True)
 app.add_typer(prd_app, name="prd")
@@ -186,18 +186,18 @@ app.add_typer(prd_app, name="prd")
 def _backlog():
     from pathlib import Path
 
-    from firma import projeto
+    from jig import projeto
 
     raiz = projeto.raiz_git(Path.cwd())
     base = raiz / projeto.PASTA if raiz else None
     if base is None or not (base / "config.toml").exists():
-        typer.echo("A Firma não está configurada neste projeto. Rode `firma init` na raiz do repositório.")
+        typer.echo("O Jig não está configurado neste projeto. Rode `jig init` na raiz do repositório.")
         raise typer.Exit(1)
     return base / "backlog"
 
 
 def _abrir(alvo: str):
-    from firma import prd
+    from jig import prd
 
     backlog = _backlog()
     caminho = prd.encontrar(backlog, alvo)
@@ -224,24 +224,24 @@ def prd_novo(
     tipo: str = typer.Option("feature", "--tipo", "-t", help="feature, bug ou refatoracao."),
 ) -> None:
     """Cria um PRD no backlog a partir do modelo do tipo escolhido."""
-    from firma import prd
+    from jig import prd
 
     if tipo not in prd.TIPOS:
         typer.echo(f"Tipo inválido: {tipo}. Use {', '.join(prd.TIPOS)}.")
         raise typer.Exit(1)
     caminho = prd.criar(_backlog(), titulo, tipo)
     typer.echo(f"Criado: {caminho}")
-    typer.echo("Preencha as seções com [PREENCHER] (ou use /prd no Claude Code) e rode `firma prd checar`.")
+    typer.echo("Preencha as seções com [PREENCHER] (ou use /prd no Claude Code) e rode `jig prd checar`.")
 
 
 @prd_app.command("listar")
 def prd_listar() -> None:
     """Lista os PRDs do backlog com tipo, status e tamanho."""
-    from firma import prd
+    from jig import prd
 
     prds = prd.listar(_backlog())
     if not prds:
-        typer.echo("Backlog vazio. Crie um PRD com `firma prd novo` ou `/prd` no Claude Code.")
+        typer.echo("Backlog vazio. Crie um PRD com `jig prd novo` ou `/prd` no Claude Code.")
         return
     for p in prds:
         typer.echo(f" {p.id:8} {p.status:12} {p.tipo:12} {str(p.meta.get('tamanho', '?')):2} {p.titulo}")
@@ -250,13 +250,13 @@ def prd_listar() -> None:
 @prd_app.command("checar")
 def prd_checar(alvo: str = typer.Argument(..., help="Id (PRD-001 ou 1) ou caminho do arquivo.")) -> None:
     """Confere a regra de pronto sem mudar nada."""
-    from firma import prd
+    from jig import prd
 
     backlog, caminho, p = _abrir(alvo)
     r = prd.checar(p, {x.id for x in prd.listar(backlog)})
     _mostrar_resultado(r)
     if r.pronto:
-        typer.echo(f" ✓ {p.id} passa na regra de pronto. Para pôr na fila: firma prd pronto {p.id}")
+        typer.echo(f" ✓ {p.id} passa na regra de pronto. Para pôr na fila: jig prd pronto {p.id}")
     else:
         raise typer.Exit(1)
 
@@ -264,7 +264,7 @@ def prd_checar(alvo: str = typer.Argument(..., help="Id (PRD-001 ou 1) ou caminh
 @prd_app.command("pronto")
 def prd_pronto(alvo: str = typer.Argument(..., help="Id (PRD-001 ou 1) ou caminho do arquivo.")) -> None:
     """Confere a regra de pronto e, se passar, muda o status para `pronto` (entra na fila)."""
-    from firma import prd
+    from jig import prd
 
     backlog, caminho, p = _abrir(alvo)
     r = prd.checar(p, {x.id for x in prd.listar(backlog)})
@@ -273,10 +273,10 @@ def prd_pronto(alvo: str = typer.Argument(..., help="Id (PRD-001 ou 1) ou caminh
         typer.echo(f"\n{p.id} continua em {p.status}: corrija os erros acima.")
         raise typer.Exit(1)
     if p.status in ("em-execucao", "estacionado"):
-        from firma import executor
+        from jig import executor
 
         if executor.trava_ativa() is not None:
-            typer.echo(f"{p.id} está em {p.status} e há um turno rodando; espere ou use `firma parar`.")
+            typer.echo(f"{p.id} está em {p.status} e há um turno rodando; espere ou use `jig parar`.")
             raise typer.Exit(1)
         typer.echo(f" ✓ {p.id} estava em {p.status}; volta para a fila e retoma de onde parou.")
     elif p.status not in ("rascunho", "pronto"):
@@ -286,7 +286,7 @@ def prd_pronto(alvo: str = typer.Argument(..., help="Id (PRD-001 ou 1) ou caminh
     typer.echo(f" ✓ {p.id} está pronto e entra na fila.")
 
 
-# ---------------------------------------------------------------- firma claude
+# ---------------------------------------------------------------- jig claude
 
 claude_app = typer.Typer(help="Integração com o Claude Code.", no_args_is_help=True)
 app.add_typer(claude_app, name="claude")
@@ -296,8 +296,8 @@ app.add_typer(claude_app, name="claude")
 def claude_instalar(
     forcar: bool = typer.Option(False, "--forcar", help="Sobrescreve comandos que você editou."),
 ) -> None:
-    """Instala os comandos da Firma (/prd) no Claude Code, para todos os projetos."""
-    from firma import claude
+    """Instala os comandos do Jig (/prd) no Claude Code, para todos os projetos."""
+    from jig import claude
 
     for nome, situacao in claude.instalar(forcar):
         if situacao == "editado":
@@ -312,15 +312,15 @@ def claude_instalar(
 
 @app.command()
 def run(
-    projeto: str = typer.Option(None, "--projeto", "-p", help="Só este projeto (nome em `firma projetos`)."),
+    projeto: str = typer.Option(None, "--projeto", "-p", help="Só este projeto (nome em `jig projetos`)."),
     max_prds: int = typer.Option(None, "--max", help="Para depois de N PRDs."),
     sem_pr: bool = typer.Option(False, "--sem-pr", help="Não faz push nem abre PR (fica só na branch local)."),
     detalhe: bool = typer.Option(False, "--detalhe", help="Mostra também o texto dos agentes."),
 ) -> None:
     """Pega os PRDs prontos e leva cada um até um PR em rascunho."""
-    from firma import executor
-    from firma.eventos import Registro
-    from firma.runtime.roteador import Roteador
+    from jig import executor
+    from jig.eventos import Registro
+    from jig.runtime.roteador import Roteador
 
     registro = Registro(mostrar=typer.echo)
 
@@ -341,18 +341,18 @@ def run(
         typer.echo(traceback.format_exc())
         raise typer.Exit(1)
     if resumo.get("erro"):
-        typer.echo(f"\nErro no turno: {resumo['erro']} (detalhe em `firma status` e em ~/.firma/logs)")
+        typer.echo(f"\nErro no turno: {resumo['erro']} (detalhe em `jig status` e em ~/.jig/logs)")
     if resumo.get("pr-aberto"):
         typer.echo("\nPRs para revisar: " + ", ".join(resumo["pr-aberto"]))
     if resumo.get("estacionado"):
-        typer.echo("Estacionados (veja .firma/INBOX.md): " + ", ".join(resumo["estacionado"]))
+        typer.echo("Estacionados (veja .jig/INBOX.md): " + ", ".join(resumo["estacionado"]))
 
 
 @app.command()
 def status() -> None:
     """Mostra se há um turno rodando, a quota e a fila de cada projeto."""
-    from firma import executor, prd, registro
-    from firma.eventos import arquivo_do_dia, formatar
+    from jig import executor, prd, registro
+    from jig.eventos import arquivo_do_dia, formatar
     import json as _json
     from pathlib import Path
 
@@ -362,7 +362,7 @@ def status() -> None:
     if q:
         typer.echo(f"Quota (às {q.get('em', '?')[11:16]}): semana {executor._pct(q.get('semanal'))}, 5 horas {executor._pct(q.get('cinco_horas'))}")
     for proj in registro.listar():
-        backlog = Path(proj["caminho"]) / ".firma" / "backlog"
+        backlog = Path(proj["caminho"]) / ".jig" / "backlog"
         prds = prd.listar(backlog) if backlog.exists() else []
         contagem = {}
         for p in prds:
@@ -378,17 +378,17 @@ def status() -> None:
 
 @app.command()
 def notificar(
-    texto: str = typer.Argument("Se você está vendo isto, os avisos da Firma funcionam.", help="Texto do aviso."),
+    texto: str = typer.Argument("Se você está vendo isto, os avisos do Jig funcionam.", help="Texto do aviso."),
     abrir: str = typer.Option(None, "--abrir", help="Link aberto ao clicar (ex.: a URL de um PR)."),
     persistente: bool = typer.Option(False, "--persistente", help="Fica na tela até você clicar, como PR pronto e estacionado."),
 ) -> None:
     """Mostra um aviso de teste no desktop, como os do turno."""
     import platform
 
-    from firma import notificacao
+    from jig import notificacao
 
     if not notificacao.avisar("teste", texto, abrir=abrir, evento="fim", fixo=persistente):
-        typer.echo("Avisos desligados (FIRMA_NOTIFICAR=0) ou o sistema recusou o aviso.")
+        typer.echo("Avisos desligados (JIG_NOTIFICAR=0) ou o sistema recusou o aviso.")
         raise typer.Exit(1)
     typer.echo(f"Aviso enviado ({platform.system()}). Se não apareceu:")
     typer.echo(" • Windows: veja o Não Perturbe e se as notificações do 'Windows PowerShell' estão ligadas;")
@@ -401,7 +401,7 @@ def notificar(
 @app.command()
 def parar() -> None:
     """Pede para o turno parar na próxima fronteira de tarefa (depois do commit)."""
-    from firma import executor
+    from jig import executor
 
     if executor.trava_ativa() is None:
         typer.echo("Nenhum turno rodando.")
@@ -412,8 +412,8 @@ def parar() -> None:
 
 @app.command()
 def assistir() -> None:
-    """Acompanha ao vivo o que a Firma está fazendo (Ctrl+C para sair)."""
-    from firma.eventos import seguir
+    """Acompanha ao vivo o que o Jig está fazendo (Ctrl+C para sair)."""
+    from jig.eventos import seguir
 
     try:
         for linha in seguir():

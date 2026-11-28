@@ -1,7 +1,7 @@
-// Guarda da Firma dentro do OpenCode: as mesmas regras de src/firma/guarda.py, aplicadas
-// Atenção: o OpenCode chama toda função exportada como plugin; exporte só o FirmaGuarda.
+// Guarda do Jig dentro do OpenCode: as mesmas regras de src/jig/guarda.py, aplicadas
+// Atenção: o OpenCode chama toda função exportada como plugin; exporte só o JigGuarda.
 // antes de cada ferramenta. As regras de shell e o escopo de cada sessão vêm de um JSON que a
-// Firma escreve (FIRMA_OPENCODE_ESTADO); a fonte única das regras continua sendo o guarda.py.
+// Jig escreve (JIG_OPENCODE_ESTADO); a fonte única das regras continua sendo o guarda.py.
 import { readFileSync, realpathSync } from "node:fs"
 import path from "node:path"
 
@@ -20,7 +20,7 @@ const SEMPRE_PROIBIDO = [".git", ".opencode", ".claude"]
 const CREDENCIAIS = /[\/\\]\.local[\/\\]share[\/\\]opencode([\/\\]|$)|[\/\\]\.config[\/\\]opencode([\/\\]|$)|[\/\\]\.claude[\/\\]\.credentials/i
 
 function ler(): Estado | null {
-  const arquivo = process.env.FIRMA_OPENCODE_ESTADO
+  const arquivo = process.env.JIG_OPENCODE_ESTADO
   if (!arquivo) return null
   try {
     return JSON.parse(readFileSync(arquivo, "utf8"))
@@ -78,35 +78,35 @@ function caminhos(ferramenta: string, args: any): string[] {
 function avaliar(ferramenta: string, args: any, escopo: Escopo, regras: Estado["regras"]): string | null {
   if (SHELL.has(ferramenta)) {
     const comando = String(args?.command ?? "")
-    for (const r of regras) if (new RegExp(r.padrao, "i").test(comando)) return `Bloqueado pela Firma: ${r.motivo}.`
+    for (const r of regras) if (new RegExp(r.padrao, "i").test(comando)) return `Bloqueado pelo Jig: ${r.motivo}.`
     return null
   }
   const lista = caminhos(ferramenta, args)
   for (const p of lista) {
-    if (eEnv(p)) return "Bloqueado pela Firma: arquivos .env podem ter segredos."
-    if (CREDENCIAIS.test(absoluto(p, escopo.raiz))) return "Bloqueado pela Firma: credenciais dos agentes."
+    if (eEnv(p)) return "Bloqueado pelo Jig: arquivos .env podem ter segredos."
+    if (CREDENCIAIS.test(absoluto(p, escopo.raiz))) return "Bloqueado pelo Jig: credenciais dos agentes."
   }
   if (ESCRITA.has(ferramenta)) {
-    if (!escopo.pode_escrever) return "Bloqueado pela Firma: este papel não edita arquivos."
+    if (!escopo.pode_escrever) return "Bloqueado pelo Jig: este papel não edita arquivos."
     for (const p of lista) {
       for (const pasta of SEMPRE_PROIBIDO)
-        if (dentroLogico(p, escopo.raiz, pasta)) return `Bloqueado pela Firma: ninguém escreve em ${pasta}/.`
-      if (!dentroReal(p, escopo.raiz)) return "Bloqueado pela Firma: só é permitido escrever dentro da worktree da feature."
+        if (dentroLogico(p, escopo.raiz, pasta)) return `Bloqueado pelo Jig: ninguém escreve em ${pasta}/.`
+      if (!dentroReal(p, escopo.raiz)) return "Bloqueado pelo Jig: só é permitido escrever dentro da worktree da feature."
       if (escopo.escrita_so_em && !dentroReal(p, path.join(escopo.raiz, escopo.escrita_so_em)))
-        return `Bloqueado pela Firma: este papel só escreve em ${escopo.escrita_so_em}/.`
+        return `Bloqueado pelo Jig: este papel só escreve em ${escopo.escrita_so_em}/.`
       for (const pasta of escopo.escrita_proibida ?? [])
-        if (dentroLogico(p, escopo.raiz, pasta)) return `Bloqueado pela Firma: este papel não escreve em ${pasta}/.`
+        if (dentroLogico(p, escopo.raiz, pasta)) return `Bloqueado pelo Jig: este papel não escreve em ${pasta}/.`
     }
   }
   return null
 }
 
-export const FirmaGuarda = async () => ({
+export const JigGuarda = async () => ({
   "tool.execute.before": async (input: { tool: string; sessionID: string }, output: { args: any }) => {
     const estado = ler()
     if (!estado) return
     const escopo = estado.sessoes[input.sessionID]
-    if (!escopo) return // sessão que não é da Firma
+    if (!escopo) return // sessão que não é do Jig
     const motivo = avaliar(input.tool, output.args, escopo, estado.regras)
     if (motivo) throw new Error(motivo)
   },

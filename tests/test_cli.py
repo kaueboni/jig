@@ -1,7 +1,7 @@
 from typer.testing import CliRunner
 
-from firma import __version__
-from firma.cli import app
+from jig import __version__
+from jig.cli import app
 
 
 def test_versao():

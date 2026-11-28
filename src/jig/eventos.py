@@ -1,4 +1,4 @@
-"""Registro do que a Firma faz: um arquivo JSONL por dia e o feed no terminal."""
+"""Registro do que o Jig faz: um arquivo JSONL por dia e o feed no terminal."""
 
 from __future__ import annotations
 
@@ -8,11 +8,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from firma.registro import home_firma
+from jig.registro import home_jig
 
 
 def pasta_logs() -> Path:
-    return home_firma() / "logs"
+    return home_jig() / "logs"
 
 
 def arquivo_do_dia(dia: datetime | None = None) -> Path:
