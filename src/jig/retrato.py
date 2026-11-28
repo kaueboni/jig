@@ -170,10 +170,18 @@ def modelos_vistos(evs: list[dict]) -> dict[tuple[str, str, str], str]:
     return vistos
 
 
+APELIDOS_CLAUDE = ("", "opus", "sonnet", "haiku", "default")
+
+
 def _nome_modelo(modelo: str, harness: str, projeto: str, papel: str, vistos: dict) -> str:
-    if modelo:
+    """O nome real do modelo: o configurado, ou o último que o harness informou quando o config usa
+    o padrão do Claude Code ou um apelido (opus, sonnet)."""
+    if modelo and not (harness == "claude-code" and modelo.lower() in APELIDOS_CLAUDE):
         return modelo
-    return vistos.get((projeto, papel, harness)) or vistos.get(("", "", harness)) or "definido pelo Claude Code"
+    visto = vistos.get((projeto, papel, harness))
+    if visto:
+        return visto
+    return modelo or vistos.get(("", "", harness)) or "definido pelo Claude Code"
 
 
 def equipe(cfg: dict, projeto: str, vistos: dict) -> dict[str, dict]:
@@ -250,6 +258,7 @@ def retrato() -> dict:
         base["equipe"] = equipe(cfg, nome, vistos)
         backlog = raiz / ".jig" / "backlog"
         lista = prdmod.listar(backlog)
+        abertos = [h for h in handoff.listar(raiz) if h.get("status") == "aberto"]
         ids = {p.id for p in lista}
         for p in lista:
             key = f"{nome}/{p.id}"
@@ -281,6 +290,7 @@ def retrato() -> dict:
                 "checagem": checagem, "erro_estado": erro_estado, "spans": spans,
                 "harness": {papel: harness_no_prd(cfg, estado, nome, papel, vistos) for papel in PAPEIS},
                 "override": estado.harness_override, "troca_pendente": troca.pendentes(raiz, p.id, consumir=False),
+                "handoffs_abertos": [{"id": h["id"], "papel": h.get("papel")} for h in abertos if h.get("prd") == p.id],
                 "tokens": tokens_por_modelo(spans),
                 "minutos_agente": round(sum(s.get("minutos") or 0 for s in spans if s["harness"] != "espera"), 1),
                 "rodadas_extras": sum(1 for s in spans if s["papel"] == "developer" and (s.get("rodada") or 1) > 1),

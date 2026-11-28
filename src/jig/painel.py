@@ -263,6 +263,11 @@ class Painel(BaseHTTPRequestHandler):
         if not self._host_ok():
             return self._recusar()
         url = urlparse(self.path)
+        if url.path == "/favicon.ico":
+            self.send_response(HTTPStatus.NO_CONTENT)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
         if url.path in ARQUIVOS:
             nome, tipo = ARQUIVOS[url.path]
             if nome == "index.html":
