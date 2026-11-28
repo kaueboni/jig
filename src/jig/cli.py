@@ -578,3 +578,14 @@ def trocar(
         typer.echo(f"O {papel} do {local.prd_id} agora roda no {nome}. Handoff {r['handoff']} entregue na próxima sessão.")
     else:
         typer.echo(f"O {papel} do {local.prd_id} vai rodar no {nome} (o PRD ainda não rodou: sem handoff).")
+
+
+@app.command()
+def painel(
+    porta: int = typer.Option(8765, "--porta", help="Porta local (127.0.0.1)."),
+    sem_abrir: bool = typer.Option(False, "--sem-abrir", help="Não abre o navegador."),
+) -> None:
+    """Abre o painel no navegador (só nesta máquina)."""
+    from jig import painel as painelmod
+
+    painelmod.servir(porta, abrir=not sem_abrir, mostrar=typer.echo)
