@@ -766,14 +766,36 @@ def dependencias_ok(raiz: Path, p: prdmod.Prd, backlog: Path) -> tuple[bool, str
     return True, ""
 
 
+def chave_da_fila(p: prdmod.Prd) -> tuple:
+    """(ordem ou infinito, prioridade, id). `ordem` é opcional no frontmatter; responder põe no topo."""
+    try:
+        ordem = float(p.meta["ordem"])
+    except (KeyError, TypeError, ValueError):
+        ordem = float("inf")
+    try:
+        prioridade = int(p.meta.get("prioridade", 3))
+    except (TypeError, ValueError):
+        prioridade = 3
+    return (ordem, prioridade, p.id)
+
+
 def fila(raiz: Path) -> list[Path]:
-    """PRDs prontos (inclui os pausados, que voltam como pronto), por prioridade e id."""
+    """PRDs prontos (inclui os pausados, que voltam como pronto), na ordem da fila."""
     backlog = raiz / ".jig" / "backlog"
     # Um PRD em "em-execucao" quando nenhum turno está rodando ficou órfão (queda, Ctrl+C):
     # volta para a fila e retoma do estado salvo.
     prds = [p for p in prdmod.listar(backlog) if p.status in ("pronto", "em-execucao")]
-    prds.sort(key=lambda p: (int(p.meta.get("prioridade", 3)), p.id))
+    prds.sort(key=chave_da_fila)
     return [p.caminho for p in prds]
+
+
+def reordenar(raiz: Path, ids: list[str]) -> None:
+    """Grava `ordem` 1..n nos PRDs na ordem dada (o painel arrasta com ↑/↓)."""
+    backlog = raiz / ".jig" / "backlog"
+    for n, prd_id in enumerate(ids, start=1):
+        caminho = prdmod.encontrar(backlog, prd_id)
+        if caminho is not None:
+            prdmod.mudar_campo(caminho, "ordem", n)
 
 
 # ---------------------------------------------------------------- o turno inteiro
