@@ -218,7 +218,7 @@ function itensDaVista() {
   if (v === 'tokens') return [];
   if (v === 'regras') return [...regrasPropostas().map(r => ({key: 'p:' + r.key, regra: {...r, status: 'proposta'}})),
     ...regrasAtivas().map(r => ({key: 'a:' + (r.proj || 'todos') + '/' + r.id, regra: {...r, status: 'ativa', key: (r.proj || 'todos') + '/' + r.id}}))];
-  if (v === 'agentes') return PAPEIS.map(p => ({key: 'papel-' + p, papel: p}));
+  if (v === 'agentes') return projAtual() ? PAPEIS.map(p => ({key: 'papel-' + p, papel: p})) : [];
   if (v === 'memoria') return [...handoffsVisiveis().map(h => ({key: h._key, hand: h})), ...paginasVisiveis().map(pg => ({key: pg._key, pag: pg}))];
   let l = v === 'fila' ? filaOrdenada().filter(visivel) : S.data.prds.filter(p => visivel(p) && p.status === v);
   if (v === 'rodando') l = l.concat(S.data.prds.filter(p => visivel(p) && p.status === 'espera'));
@@ -275,8 +275,12 @@ function definir(el, chave, html) { if (S.ultimo[chave] !== html) { S.ultimo[cha
 
 function render(tudo) {
   if (!S.data) {
-    $('detail').innerHTML = `<div class="dwrap"><div class="empty"><b>${S.conexao === 'offline' ? 'Sem conexão com o jig painel' : 'Carregando…'}</b>${S.conexao === 'offline' ? 'Confira se o `jig painel` está rodando neste computador.' : ''}</div></div>`;
+    $('detail').innerHTML = `<div class="dwrap"><div class="empty"><b>${S.conexao === 'offline' ? 'Sem conexão com o jig painel' : S.conexao === 'token' ? 'Recarregue a página' : 'Carregando…'}</b>${S.conexao === 'offline' ? 'Confira se o jig painel está rodando neste computador.' : S.conexao === 'token' ? 'O painel foi reiniciado e esta página ficou com o token antigo.' : ''}</div></div>`;
+    $('conexao').innerHTML = S.conexao === 'offline' ? '<span class="offline">sem conexão com o jig painel</span>' : 'conectando…';
     return;
+  }
+  if (!projetos().length && !S.data.inbox.length) {
+    VAZIO.inbox = '<b>Nenhum projeto registrado</b>Rode <code>jig init</code> na raiz de um repositório e escreva um PRD com /prd no Claude Code.';
   }
   const opts = [['todos', 'Todos os projetos'], ...projetos().map(p => [p.nome, p.nome])];
   const novoSel = opts.map(([k, r]) => `<option value="${esc(k)}" ${S.proj === k ? 'selected' : ''}>${esc(r)}${pendenciasDe(k) ? ` (${pendenciasDe(k)})` : ''}</option>`).join('');
@@ -320,8 +324,13 @@ function render(tudo) {
   $('app').classList.toggle('tok', S.view === 'tokens');
 }
 
+function bannerConexao() {
+  if (S.conexao === 'offline') return '<div class="warnbox">Sem conexão com o <code>jig painel</code>: mostrando o último retrato. Confira se ele continua rodando neste computador; o turno não depende do painel.</div>';
+  if (S.conexao === 'token') return '<div class="warnbox">O painel foi reiniciado e esta página ficou com o token antigo. Recarregue a página.</div>';
+  return '';
+}
 function detalhe() {
-  const back = '<button class="back" data-acao="voltar">← Voltar</button>';
+  const back = '<button class="back" data-acao="voltar">← Voltar</button>' + bannerConexao();
   if (S.view === 'tokens') return back + vistaTokens();
   if (!S.sel) return back + '<div class="empty"><b>Nada selecionado</b>Escolha um item na lista.</div>';
   const item = S.data.inbox.find(i => i.id === S.sel);
