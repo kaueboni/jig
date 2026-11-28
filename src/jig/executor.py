@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Awaitable, Callable
 
-from jig import camadas, gitops, handoff as handoffmod, hitl, notificacao, prd as prdmod
+from jig import camadas, gitops, handoff as handoffmod, hitl, notificacao, prd as prdmod, regras as regrasmod
 from jig.config import modelo_do_papel, SECOES_PAPEL
 from jig.estado import EstadoCorrompido, EstadoPrd
 from jig.registro import home_jig
@@ -298,7 +298,8 @@ class Turno:
                 texto += "\n\n" + self._handoff(f"o provedor {trocou_de} ficou sem quota; você continua o trabalho do papel {papel}")
             elif com_handoff:
                 texto += "\n\n" + self._handoff(com_handoff)
-            _, texto = camadas.montar(papel, self.raiz, texto)
+            regras = regrasmod.para_prompt(self.raiz, papel)
+            _, texto = camadas.montar(papel, self.raiz, texto, regras)
             pedido = Pedido(
                 papel, texto, wt, prd_id,
                 resume=resume,
@@ -311,6 +312,7 @@ class Turno:
                 f"começou · {pedido.harness} · {modelo or 'modelo do Claude Code'}" + (f" · {rotulo}" if rotulo else ""),
                 prd=prd_id, papel=papel, tipo="sessao_inicio", sessao=pedido.sessao, harness=pedido.harness,
                 modelo=modelo or "", tarefa=tarefa, rodada=rodada, rotulo=rotulo, handoff=None, memoria_tokens=0,
+                regras=[x["id"] for x in regras],
             )
             semanal_antes = self.quota.semanal
             r = await self.rodar_sessao(pedido, self.quota)
@@ -351,7 +353,7 @@ class Turno:
             harness=pedido.harness, modelo=r.modelo, tokens=r.tokens, tokens_entrada=r.tokens_entrada,
             tokens_cache=r.tokens_cache, tokens_saida=r.tokens_saida, minutos=r.minutos,
             resultado="erro" if erro else "ok", erro=resumir_erro(erro), tipo_erro=r.tipo_erro or "",
-            provider=pedido.provider,
+            provider=pedido.provider, regras_citadas=regrasmod.citadas(r.texto),
         )
 
     def _corpo_pr(self, p: prdmod.Prd, estado: EstadoPrd, lista: list[tuple[str, str, bool]], nota: str = "") -> str:

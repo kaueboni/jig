@@ -429,6 +429,7 @@ def responder(
     texto: str = typer.Argument("", help="Sua orientação (para as ações que pedem texto)."),
     acao: str = typer.Option(None, "--acao", "-a", help="orientar, aprovar, pular ou retomar (padrão: a sugerida)."),
     projeto: str = typer.Option(None, "--projeto", "-p", help="Projeto, quando o id existe em mais de um."),
+    sem_regra: bool = typer.Option(False, "--sem-regra", help="Não propõe uma regra a partir da resposta."),
 ) -> None:
     """Responde à pendência de um PRD estacionado; ele volta para o topo da fila."""
     from jig import hitl
@@ -455,3 +456,97 @@ def responder(
         typer.echo(f"Erro: {e}", err=True)
         raise typer.Exit(1)
     typer.echo(f"{local.projeto}/{local.prd_id}: {r['rotulo']}. Voltou para o topo da fila; o próximo `jig run` continua dele.")
+    if r.get("texto") and not sem_regra:
+        typer.echo("Vendo se a resposta vira uma regra para as próximas vezes…")
+        proposta = propor_regra(local, r)
+        if proposta:
+            typer.echo(f"Regra proposta {proposta.id} ({', '.join(proposta.papeis)}): {proposta.texto}")
+            typer.echo(f"  aprove com `jig regras aprovar {proposta.id}` ou pelo painel; só vale depois disso.")
+
+
+def propor_regra(local, resposta: dict):
+    """Roda a sessão curta de proposta (modelo do advisor). Falhas não atrapalham a resposta."""
+    from jig import config, regras
+    from jig.eventos import Registro
+    from jig.runtime.roteador import Roteador
+
+    registro = Registro(mostrar=None)
+
+    async def principal():
+        async with Roteador(registro) as rot:
+            return await regras.propor(local.raiz, local.projeto, local.prd_id, resposta, config.carregar(local.raiz), rot, registro)
+
+    try:
+        return anyio.run(principal)
+    except Exception as e:  # sem rede, sem harness: a resposta já foi gravada
+        typer.echo(f"(não consegui propor uma regra: {e})")
+        return None
+
+
+regras_app = typer.Typer(help="Regras aprendidas: só valem com a sua aprovação.", no_args_is_help=True)
+app.add_typer(regras_app, name="regras")
+
+
+def _projeto_atual(projeto: str | None):
+    from jig import registro as reg
+    from jig import projeto as projmod
+
+    lista = reg.listar()
+    if projeto:
+        achado = next((p for p in lista if p["nome"] == projeto), None)
+    else:
+        raiz = projmod.raiz_git(Path.cwd())
+        achado = next((p for p in lista if raiz and Path(p["caminho"]).resolve() == Path(raiz).resolve()), None)
+    if achado is None:
+        typer.echo("Rode dentro de um projeto registrado ou use --projeto.", err=True)
+        raise typer.Exit(1)
+    return achado["nome"], Path(achado["caminho"])
+
+
+@regras_app.command("listar")
+def regras_listar(projeto: str = typer.Option(None, "--projeto", "-p")) -> None:
+    """Propostas primeiro, depois as regras ativas e desativadas."""
+    from jig import regras
+
+    nome, raiz = _projeto_atual(projeto)
+    for p in regras.propostas(raiz):
+        typer.echo(f"proposta {p.id} · {', '.join(p.papeis)} · {p.origem}\n  {p.texto}")
+    for r in regras.todas(raiz):
+        estado = "" if r.ativa else " (desativada)"
+        typer.echo(f"{r.id} · {r.escopo} · {', '.join(r.papeis)}{estado}\n  {r.texto}")
+    for papel, n in regras.excesso(raiz).items():
+        typer.echo(f"! {papel} tem {n} regras ativas (limite {regras.LIMITE_POR_PAPEL}): consolide em {regras.arquivo_projeto(raiz)}")
+
+
+@regras_app.command("aprovar")
+def regras_aprovar(
+    rid: str = typer.Argument(..., help="R4"),
+    projeto: str = typer.Option(None, "--projeto", "-p"),
+    texto: str = typer.Option(None, "--texto", help="Troca o texto antes de aprovar."),
+    global_: bool = typer.Option(False, "--global", help="Vale para todos os projetos."),
+    papeis: str = typer.Option(None, "--papeis", help="developer,auditor"),
+) -> None:
+    """Aprova uma regra proposta: ela entra no prompt dos papéis escolhidos."""
+    from jig import regras
+
+    nome, raiz = _projeto_atual(projeto)
+    try:
+        r = regras.aprovar(raiz, rid.upper(), texto, "global" if global_ else None, papeis.split(",") if papeis else None)
+    except KeyError as e:
+        typer.echo(f"Erro: {e.args[0]}", err=True)
+        raise typer.Exit(1)
+    typer.echo(f"{r.id} aprovada ({r.escopo}, {', '.join(r.papeis)}). Editar ou desativar: {r.arquivo}")
+
+
+@regras_app.command("descartar")
+def regras_descartar(rid: str = typer.Argument(...), projeto: str = typer.Option(None, "--projeto", "-p")) -> None:
+    """Descarta uma regra proposta."""
+    from jig import regras
+
+    nome, raiz = _projeto_atual(projeto)
+    try:
+        regras.descartar(raiz, rid.upper())
+    except KeyError as e:
+        typer.echo(f"Erro: {e.args[0]}", err=True)
+        raise typer.Exit(1)
+    typer.echo(f"{rid.upper()} descartada.")
