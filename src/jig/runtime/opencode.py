@@ -94,24 +94,48 @@ def regras_skills(nomes: list[str]) -> list[dict]:
     ]
 
 
+def alvo_ferramenta(part: dict, cwd: Path) -> str:
+    """O arquivo ou comando em que a ferramenta age."""
+    nome = part.get("tool") or "?"
+    entrada = (part.get("state") or {}).get("input") or {}
+    if nome in ("bash", "shell"):
+        return str(entrada.get("command", ""))[:120]
+    for campo in ("filePath", "file_path", "path"):
+        if entrada.get(campo):
+            return caminho_curto(entrada[campo], cwd)
+    for campo in ("pattern", "name", "query", "url"):
+        if entrada.get(campo):
+            return str(entrada[campo])
+    return ""
+
+
 def resumo_ferramenta(part: dict, cwd: Path) -> str | None:
     """Uma linha para o feed quando uma ferramenta começa (ou é recusada)."""
     estado = part.get("state") or {}
     nome = part.get("tool") or "?"
-    entrada = estado.get("input") or {}
     if estado.get("status") == "error" and "Bloqueado pelo Jig" in str(estado.get("error", "")):
         return f"{nome} recusado: {estado['error']}"
     if estado.get("status") != "running":
         return None
+    alvo = alvo_ferramenta(part, cwd)
     if nome in ("bash", "shell"):
-        return f"Bash: {str(entrada.get('command', ''))[:120]}"
-    for campo in ("filePath", "file_path", "path"):
-        if entrada.get(campo):
-            return f"{nome} {caminho_curto(entrada[campo], cwd)}"
-    for campo in ("pattern", "name", "query", "url"):
-        if entrada.get(campo):
-            return f"{nome} {entrada[campo]}"
-    return nome
+        return f"Bash: {alvo}"
+    return f"{nome} {alvo}" if alvo else nome
+
+
+def tokens_da_mensagem(tokens: dict | None) -> tuple[int, int | None, int | None, int | None]:
+    """(total, entrada, cache, saída) a partir de `info.tokens` do OpenCode.
+    `reasoning` entra na saída; `cache.read` + `cache.write` no cache."""
+    if not tokens:
+        return 0, None, None, None
+    entrada = int(tokens.get("input") or 0)
+    saida = int(tokens.get("output") or 0) + int(tokens.get("reasoning") or 0)
+    c = tokens.get("cache") or {}
+    cache = int(c.get("read") or 0) + int(c.get("write") or 0) if isinstance(c, dict) else 0
+    total = int(tokens.get("total") or 0) or entrada + saida + cache
+    if not any((entrada, saida, cache)):
+        return total, None, None, None
+    return total, entrada, cache, saida
 
 
 def classificar_erro(erro: dict | None) -> tuple[str, str] | None:
@@ -264,14 +288,20 @@ class HostOpencode:
         return r.json()["id"]
 
     async def rodar(self, pedido: Pedido) -> Resposta:
-        """Roda a sessão; sobrecarga momentânea do provedor tenta de novo (5s, 15s) na mesma sessão."""
+        """Roda a sessão; sobrecarga momentânea do provedor tenta de novo (5s, 15s) na mesma sessão.
+        Não registra o fim: isso é do executor."""
         esperas = list(erros.ESPERAS_TRANSITORIO)
+        inicio, soma = time.monotonic(), Resposta()
         while True:
             r = await self._rodar_uma(pedido)
+            soma.somar_tokens(r)
             if r.tipo_erro != erros.TRANSITORIO or not esperas:
+                r.tokens, r.tokens_entrada, r.tokens_cache, r.tokens_saida = soma.tokens, soma.tokens_entrada, soma.tokens_cache, soma.tokens_saida
+                r.minutos = round((time.monotonic() - inicio) / 60, 1)
                 return r
             espera = esperas.pop(0)
-            self.registro(f"{pedido.provider} sobrecarregado: nova tentativa em {espera}s", prd=pedido.prd, papel=pedido.papel)
+            self.registro(f"{pedido.provider} sobrecarregado: nova tentativa em {espera}s", prd=pedido.prd, papel=pedido.papel,
+                          projeto=pedido.projeto, sessao=pedido.sessao)
             await anyio.sleep(espera)
             if r.session_id:
                 pedido.resume = r.session_id
@@ -288,8 +318,7 @@ class HostOpencode:
         if falha:
             return falha
 
-        feed = Feed(self.registro, pedido.prd, pedido.papel)
-        inicio = time.monotonic()
+        feed = Feed.do_pedido(self.registro, pedido)
         resposta = Resposta(provider=pedido.provider, modelo=pedido.modelo or "")
         try:
             session_id = await self._sessao(pedido, directory)
@@ -318,7 +347,7 @@ class HostOpencode:
                         renovar_trava()
                         await self._tratar_evento(ev, session_id, directory, pedido, feed, resposta, motivo_aborto, vistos)
             except httpx.HTTPError as e:  # sem feed não impede a sessão; a resposta final ainda chega
-                self.registro(f"feed do OpenCode caiu: {e}", prd=pedido.prd, papel=pedido.papel)
+                self.registro(f"feed do OpenCode caiu: {e}", prd=pedido.prd, papel=pedido.papel, projeto=pedido.projeto, sessao=pedido.sessao)
             finally:
                 conectado.set()
 
@@ -345,11 +374,6 @@ class HostOpencode:
         finally:
             self._sessao_ativa = None
             feed.fechar()
-        minutos = (time.monotonic() - inicio) / 60
-        self.registro(
-            f"terminou · {minutos:.0f} min · {resposta.tokens / 1000:.0f}k tokens · {pedido.provider}/{pedido.modelo}",
-            prd=pedido.prd, papel=pedido.papel, tokens=resposta.tokens, minutos=round(minutos, 1), provider=pedido.provider,
-        )
         return resposta
 
     async def _tratar_evento(self, ev, session_id, directory, pedido, feed, resposta, motivo_aborto, vistos=None) -> None:
@@ -368,9 +392,10 @@ class HostOpencode:
                     vistos.add(chave)
                 linha = resumo_ferramenta(part, pedido.cwd)
                 if linha:
-                    if "recusado" in linha:
+                    recusado = "recusado" in linha
+                    if recusado:
                         resposta.bloqueios.append(linha.split("recusado: ", 1)[1])
-                    feed(linha)
+                    feed.ferramenta(linha, str(part.get("tool") or "?"), alvo_ferramenta(part, pedido.cwd), ok=not recusado)
             elif part.get("type") == "text" and self.detalhe and (part.get("time") or {}).get("end"):
                 feed(str(part.get("text", "")).strip()[:400])
         elif tipo == "permission.asked" and props.get("sessionID") == session_id:
@@ -403,8 +428,9 @@ class HostOpencode:
             resposta.erro = f"OpenCode HTTP {r.status_code}: {(classe or ('', r.text[:300]))[1]}"
             resposta.tipo_erro = classe[0] if classe else erros.DESCONHECIDO
         info = corpo.get("info") or {}
-        tokens = info.get("tokens") or {}
-        resposta.tokens = int(tokens.get("total") or (tokens.get("input", 0) + tokens.get("output", 0)) or 0)
+        resposta.tokens, resposta.tokens_entrada, resposta.tokens_cache, resposta.tokens_saida = tokens_da_mensagem(info.get("tokens"))
+        if info.get("modelID"):
+            resposta.modelo = str(info["modelID"])
         textos = [p.get("text", "") for p in corpo.get("parts") or [] if p.get("type") == "text" and p.get("text", "").strip()]
         resposta.texto = textos[-1] if textos else ""
         classe = classificar_erro(info.get("error"))

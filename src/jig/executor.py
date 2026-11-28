@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import traceback
+import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -19,7 +20,7 @@ from jig.config import modelo_do_papel, SECOES_PAPEL
 from jig.estado import EstadoCorrompido, EstadoPrd
 from jig.registro import home_jig
 from jig.runtime import erros
-from jig.runtime.base import Pedido, Quota, Resposta
+from jig.runtime.base import CLAUDE_CODE, Pedido, Quota, Resposta, harness_de, resumir_erro
 from jig.trava import (  # noqa: F401  (reexportados para a CLI e os testes)
     arquivo_parar,
     arquivo_trava,
@@ -206,7 +207,18 @@ class Turno:
     sem_pr: bool = False
     # provedores sem quota neste `jig run` (compartilhado entre projetos)
     esgotados: set[str] = field(default_factory=set)
+    projeto: str = ""
     _ctx: _Contexto | None = None
+
+    def __post_init__(self) -> None:
+        if self.projeto:  # todo evento deste turno leva o projeto
+            bruto, nome = self.registro, self.projeto
+
+            def registro(texto: str, **dados):
+                dados.setdefault("projeto", nome)
+                return bruto(texto, **dados)
+
+            self.registro = registro
 
     @property
     def partes(self) -> list[dict]:
@@ -276,9 +288,14 @@ class Turno:
         estado: EstadoPrd,
         retomar: bool = False,
         com_handoff: str | None = None,
+        tarefa: str = "",
+        rodada: int | None = None,
+        rotulo: str = "",
         **kw,
     ) -> Resposta:
-        """Roda o papel no provedor configurado; sem quota, passa para o fallback com handoff."""
+        """Roda o papel no provedor configurado; sem quota, passa para o fallback com handoff.
+
+        Cada tentativa é uma sessão do Jig, com `sessao_inicio` e `sessao_fim` no log."""
         self.checar_limites()
         alvos = self._alvos(papel)
         trocou_de: str | None = None
@@ -299,9 +316,19 @@ class Turno:
                 resume=resume,
                 provider=provider, modelo=modelo or None,
                 permissao=self.cfg["execucao"].get("permissao", "bypassPermissions"),
+                projeto=self.projeto, sessao=novo_id_sessao(),
                 **kw,
             )
+            self.registro(
+                f"começou · {pedido.harness} · {modelo or 'modelo do Claude Code'}" + (f" · {rotulo}" if rotulo else ""),
+                prd=prd_id, papel=papel, tipo="sessao_inicio", sessao=pedido.sessao, harness=pedido.harness,
+                modelo=modelo or "", tarefa=tarefa, rodada=rodada, rotulo=rotulo, handoff=None, memoria_tokens=0,
+            )
+            semanal_antes = self.quota.semanal
             r = await self.rodar_sessao(pedido, self.quota)
+            r.sessao = pedido.sessao
+            r.modelo = r.modelo or modelo or ""
+            self._fim_sessao(pedido, r, semanal_antes)
             salvar_quota(self.quota)
             if r.sem_quota or r.tipo_erro == erros.QUOTA:
                 self.esgotados.add(provider)
@@ -316,13 +343,28 @@ class Turno:
                 trocou_de = provider
                 continue
             if r.erro:
-                causa = f"{papel} ({provider}/{modelo or 'padrão'}): {r.erro}"
+                causa = f"{papel} ({pedido.harness} · {r.modelo or 'modelo do Claude Code'}): {r.erro}"
                 if r.tipo_erro and r.tipo_erro != erros.DESCONHECIDO:
                     causa += f" [{r.tipo_erro}]"
                 raise Estacionar(causa)
             estado.guardar_sessao(papel, provider, modelo, r.session_id)
             return r
         raise Pausa(f"limite de quota atingido ({papel} sem provedor disponível)")
+
+    def _fim_sessao(self, pedido: Pedido, r: Resposta, semanal_antes: float | None) -> None:
+        texto = f"terminou · {r.minutos:.0f} min · {r.tokens / 1000:.0f}k tokens · {pedido.harness} · {r.modelo or '?'}"
+        if pedido.harness == CLAUDE_CODE and (semanal_antes is not None or self.quota.semanal is not None):
+            texto += f" · semana {_pct(semanal_antes)} → {_pct(self.quota.semanal)}"
+        erro = r.erro or ("sem quota" if r.sem_quota else "")
+        if erro:
+            texto += f" · erro: {resumir_erro(erro, 120)}"
+        self.registro(
+            texto, prd=pedido.prd, papel=pedido.papel, tipo="sessao_fim", sessao=pedido.sessao,
+            harness=pedido.harness, modelo=r.modelo, tokens=r.tokens, tokens_entrada=r.tokens_entrada,
+            tokens_cache=r.tokens_cache, tokens_saida=r.tokens_saida, minutos=r.minutos,
+            resultado="erro" if erro else "ok", erro=resumir_erro(erro), tipo_erro=r.tipo_erro or "",
+            provider=pedido.provider,
+        )
 
     def _corpo_pr(self, p: prdmod.Prd, estado: EstadoPrd, lista: list[tuple[str, str, bool]], nota: str = "") -> str:
         itens = "\n".join(f"- [{'x' if t in estado.feitas else ' '}] {t}: {titulo}" for t, titulo, _ in lista)
@@ -335,24 +377,35 @@ class Turno:
             corpo += f"\n## Situação\n{nota}\n"
         return corpo
 
+    def _veredito(self, papel: str, r: Resposta, aprovado: bool | None, tarefa: str, prd_id: str,
+                  sessao: str | None = None, rodada: int | None = None) -> None:
+        """Evento `veredito`. `sessao` é a sessão julgada (a do developer, no caso do auditor);
+        sem ela, a própria sessão do papel. O painel marca essa sessão como "falhou" se reprovada."""
+        resultado = "bloqueio" if aprovado is None else ("aprovado" if aprovado else "reprovado")
+        self.registro(
+            f"veredito: {resultado}" + (f" ({tarefa})" if tarefa else ""), prd=prd_id, papel=papel, tipo="veredito",
+            resultado=resultado, tarefa=tarefa, rodada=rodada, sessao=sessao or r.sessao, sessao_papel=r.sessao,
+        )
+
     def _so_leitura(self, wt: Path, retrato: dict, papel: str, prd_id: str, permitido: str | None = None) -> None:
         """Desfaz o que um papel sem escrita (ou com escrita restrita) mexeu fora do permitido."""
         desfeitos = gitops.restaurar(wt, retrato, permitido)
         if desfeitos:
             self.registro(f"{papel} alterou o que não podia; desfeito: {', '.join(desfeitos[:10])}", prd=prd_id, papel="jig")
 
-    async def _techlead(self, p, wt, docs, estado, prompt) -> list[tuple[str, str, bool]]:
+    async def _techlead(self, p, wt, docs, estado, prompt, rotulo: str = "") -> list[tuple[str, str, bool]]:
         retrato = gitops.foto(wt)
         await self.sessao(
             "tech-lead", prompt, wt, p.id, estado, retomar=True,
-            escrita_so_em=docs, ferramentas=LEITURA + ESCRITA,
+            escrita_so_em=docs, ferramentas=LEITURA + ESCRITA, tarefa="spec", rotulo=rotulo,
         )
         self._so_leitura(wt, retrato, "tech-lead", p.id, permitido=docs)
         return tarefas(_ler(wt / docs / "plano.md"))
 
-    async def _advisor(self, p, wt, prompt, estado) -> Resposta:
+    async def _advisor(self, p, wt, prompt, estado, tarefa: str = "spec", rotulo: str = "") -> Resposta:
         retrato = gitops.foto(wt)
-        r = await self.sessao("advisor", prompt, wt, p.id, estado, pode_escrever=False, ferramentas=LEITURA)
+        r = await self.sessao("advisor", prompt, wt, p.id, estado, pode_escrever=False, ferramentas=LEITURA,
+                              tarefa=tarefa, rotulo=rotulo)
         self._so_leitura(wt, retrato, "advisor", p.id)
         return r
 
@@ -361,22 +414,24 @@ class Turno:
         if lista and (wt / docs / "spec.md").exists():
             log("reaproveitando spec e plano da tentativa anterior", "tech-lead")
         else:
-            lista = await self._techlead(p, wt, docs, estado, _prompt_techlead(prd_texto, docs, self.partes))
+            lista = await self._techlead(p, wt, docs, estado, _prompt_techlead(prd_texto, docs, self.partes), rotulo="spec")
         if not lista:
             raise Estacionar("o tech-lead não produziu um plano no formato `- [ ] T1: título`")
         log(f"spec e plano: {len(lista)} tarefa(s)", "tech-lead")
         estado.salvar(self.raiz, p.id)
 
-        rev = await self._advisor(p, wt, _prompt_revisao_spec(prd_texto, docs), estado)
+        rev = await self._advisor(p, wt, _prompt_revisao_spec(prd_texto, docs), estado, rotulo="revisão")
+        self._veredito("advisor", rev, veredito(rev.texto), "spec", p.id)
         if not veredito(rev.texto):
             log("reprovou a spec; o tech-lead corrige uma vez", "advisor")
             _anotar(wt / docs / "decisoes.md", "Revisão da spec (reprovada)", rev.texto)
-            lista = await self._techlead(p, wt, docs, estado, _prompt_correcao_spec(docs, rev.texto))
+            lista = await self._techlead(p, wt, docs, estado, _prompt_correcao_spec(docs, rev.texto), rotulo="correção")
             if not lista:
                 raise Estacionar("o plano corrigido ficou sem tarefas no formato `- [ ] T1: título`")
             estado.decisoes.append("spec revisada uma vez a pedido do advisor")
             estado.salvar(self.raiz, p.id)
-            rev = await self._advisor(p, wt, _prompt_revisao_spec(prd_texto, docs), estado)
+            rev = await self._advisor(p, wt, _prompt_revisao_spec(prd_texto, docs), estado, rotulo="2ª revisão")
+            self._veredito("advisor", rev, veredito(rev.texto), "spec", p.id)
             if not veredito(rev.texto):
                 _anotar(wt / docs / "decisoes.md", "Segunda revisão da spec (reprovada)", rev.texto)
                 raise Estacionar(
@@ -393,7 +448,7 @@ class Turno:
         except EstadoCorrompido as e:
             prdmod.mudar_status(caminho_prd, "estacionado")
             _inbox(self.raiz, p.id, str(e))
-            self.registro(f"estacionado: {e}", prd=p.id, papel="jig")
+            self.registro(f"estacionado: {e}", prd=p.id, papel="jig", tipo="estacionado", pendencia={"motivo": str(e)})
             self._avisar("estacionado", f"{p.id} estacionado", str(e), abrir=self._inbox_uri(), urgente=True)
             return "estacionado"
         base = self.cfg["projeto"].get("branch_principal") or "main"
@@ -450,7 +505,7 @@ class Turno:
             if usar_pr:
                 gitops.atualizar_pr(wt, estado.pr, self._corpo_pr(p, estado, lista, "Todas as tarefas aprovadas. Pronto para a sua revisão."))
                 prdmod.mudar_status(caminho_prd, "pr-aberto")
-                log(f"pronto para revisão: {estado.pr}")
+                self.registro(f"pronto para revisão: {estado.pr}", prd=p.id, papel="jig", tipo="pr_pronto", url=estado.pr)
                 self._avisar("pr", f"{p.id} pronto para revisão", p.titulo, abrir=estado.pr or None)
                 return "pr-aberto"
             prdmod.mudar_status(caminho_prd, "estacionado")
@@ -489,7 +544,7 @@ class Turno:
                 gitops.atualizar_pr(wt, estado.pr, self._corpo_pr(p, estado, lista, f"Estacionado: {motivo}"))
             except Exception:
                 pass
-        log(f"estacionado: {motivo}")
+        self.registro(f"estacionado: {motivo}", prd=p.id, papel="jig", tipo="estacionado", pendencia={"motivo": motivo})
         primeira = next((l for l in motivo.splitlines() if l.strip()), motivo)
         self._avisar("estacionado", f"{p.id} estacionado", primeira, abrir=self._inbox_uri(), urgente=True)
         return "estacionado"
@@ -518,8 +573,9 @@ class Turno:
         while rodada <= rodadas + 1:  # a última só acontece depois do diagnóstico do advisor
             guardar(rodada)
             if rodada == rodadas + 1 and not (retorno or "").startswith("Diagnóstico do advisor"):
-                diag = await self._advisor(p, wt, _prompt_diagnostico(tarefa, docs, historico), estado)
+                diag = await self._advisor(p, wt, _prompt_diagnostico(tarefa, docs, historico), estado, tarefa=tid, rotulo="diagnóstico")
                 if diag.texto.strip().upper().startswith("BLOQUEIO"):
+                    self._veredito("advisor", diag, None, tid, p.id)
                     _anotar(wt / docs / "decisoes.md", f"Diagnóstico da {tid}", diag.texto)
                     raise Estacionar(f"{tid}: {diag.texto.strip()[:600]}")
                 estado.decisoes.append(f"{tid}: última rodada com o diagnóstico do advisor")
@@ -527,9 +583,9 @@ class Turno:
                 diag_pendente = diag.texto  # anotado em decisoes.md só depois do developer
                 guardar(rodada)
 
-            await self.sessao(
+            dev = await self.sessao(
                 "developer", _prompt_developer(tarefa, docs, self.partes, retorno), wt, p.id, estado,
-                retomar=True, com_handoff=handoff_pendente, escrita_proibida=[docs],
+                retomar=True, com_handoff=handoff_pendente, escrita_proibida=[docs], tarefa=tid, rodada=rodada,
             )
             handoff_pendente = None
             estado.salvar(self.raiz, p.id)
@@ -539,6 +595,8 @@ class Turno:
                 diag_pendente = None
 
             if not gitops.tem_mudancas_codigo(wt, docs):
+                self.registro(f"{tid}: o developer não alterou nada (rodada {rodada})", prd=p.id, papel="jig", tipo="verificacao",
+                              ok=False, tarefa=tid, rodada=rodada, sessao=dev.sessao, saida="nenhum arquivo alterado")
                 retorno = "Nenhum arquivo foi alterado. Implemente a tarefa."
                 historico.append(f"Rodada {rodada}: o developer não alterou nada.")
                 rodada += 1
@@ -546,8 +604,12 @@ class Turno:
 
             verificacoes = gitops.rodar_verificacoes(wt, self.partes, enquanto=renovar_trava)
             texto_verif = _texto_verificacoes(verificacoes)
-            if any(not v.ok for v in verificacoes):
-                self.registro(f"verificações falharam (rodada {rodada})", prd=p.id, papel="jig")
+            passou = all(v.ok for v in verificacoes)
+            self.registro(
+                f"verificações {'ok' if passou else 'falharam'} (rodada {rodada})", prd=p.id, papel="jig", tipo="verificacao",
+                ok=passou, tarefa=tid, rodada=rodada, sessao=dev.sessao, saida=_primeiras_linhas(verificacoes),
+            )
+            if not passou:
                 retorno = f"As verificações falharam:\n{texto_verif}"
                 historico.append(f"Rodada {rodada}: verificações falharam.\n{texto_verif[-1500:]}")
                 rodada += 1
@@ -556,9 +618,10 @@ class Turno:
             retrato = gitops.foto(wt)
             aud = await self.sessao(
                 "auditor", _prompt_auditor(tarefa, docs, gitops.diff(wt), texto_verif), wt, p.id, estado,
-                retomar=True, pode_escrever=False, ferramentas=LEITURA,
+                retomar=True, pode_escrever=False, ferramentas=LEITURA, tarefa=tid, rodada=rodada,
             )
             self._so_leitura(wt, retrato, "auditor", p.id)
+            self._veredito("auditor", aud, veredito(aud.texto), tid, p.id, sessao=dev.sessao, rodada=rodada)
             if veredito(aud.texto):
                 self.registro(f"{tid} aprovada", prd=p.id, papel="auditor")
                 return
@@ -572,6 +635,19 @@ class Turno:
 
 
 # ---------------------------------------------------------------- auxiliares
+
+
+def novo_id_sessao() -> str:
+    return "s" + uuid.uuid4().hex[:8]
+
+
+def _primeiras_linhas(resultados: list[gitops.ResultadoComando], n: int = 8) -> str:
+    """As primeiras linhas da saída do primeiro comando que falhou (vazio se tudo passou)."""
+    falha = next((r for r in resultados if not r.ok), None)
+    if falha is None:
+        return ""
+    linhas = [l for l in (falha.saida or "").splitlines() if l.strip()]
+    return "\n".join([f"[{falha.pasta}] {falha.tipo}: {falha.comando}"] + linhas[:n])
 
 
 def _ler(caminho: Path) -> str:
@@ -638,6 +714,7 @@ async def rodar_turno(
         raise RuntimeError("já existe um `jig run` rodando nesta máquina (veja `jig status`)")
     criar_trava()
     arquivo_parar().unlink(missing_ok=True)
+    registro("começou o turno" + (f" (só {projeto})" if projeto else ""), tipo="turno_inicio", projeto=projeto or "")
 
     quota = Quota()
     esgotados: set[str] = set()
@@ -654,7 +731,7 @@ async def rodar_turno(
                 continue
             cfg = config.carregar(raiz)
             cfg_aviso = cfg
-            turno = Turno(raiz, cfg, registro, quota, rodar_sessao, sem_pr, esgotados)
+            turno = Turno(raiz, cfg, registro, quota, rodar_sessao, sem_pr, esgotados, projeto=proj["nome"])
             backlog = raiz / ".jig" / "backlog"
             for caminho in fila(raiz):
                 if max_prds is not None and feitos >= max_prds:
@@ -687,7 +764,10 @@ async def rodar_turno(
             + (f", parou por: {resumo['pausa']}" if resumo["pausa"] else "")
             + (f", erro: {resumo['erro']}" if resumo.get("erro") else "")
             + f" · quota semana {_pct(quota.semanal)}"
-            + (f" · sem quota: {', '.join(sorted(esgotados))}" if esgotados else "")
+            + (f" · sem quota: {', '.join(sorted(esgotados))}" if esgotados else ""),
+            tipo="turno_fim", projeto=projeto or "",
+            motivo=resumo["pausa"] or resumo.get("erro") or ("fila vazia" if feitos == 0 else "fila terminou"),
+            prs=resumo["pr-aberto"], estacionados=resumo["estacionado"],
         )
         if feitos or resumo["pausa"] or resumo.get("erro"):  # turno que não fez nada não incomoda
             partes = [f"{len(resumo['pr-aberto'])} PR(s)", f"{len(resumo['estacionado'])} estacionado(s)"]

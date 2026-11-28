@@ -8,6 +8,21 @@ from typing import Callable
 
 PAPEIS = ("tech-lead", "advisor", "developer", "auditor")
 
+# Harness: quem roda a sessão. O Claude Code (Agent SDK) roda o provedor anthropic; o OpenCode roda o resto.
+CLAUDE_CODE = "claude-code"
+OPENCODE = "opencode"
+HARNESSES = (CLAUDE_CODE, OPENCODE)
+
+
+def harness_de(provider: str) -> str:
+    return CLAUDE_CODE if provider == "anthropic" else OPENCODE
+
+
+def resumir_erro(texto: str | None, limite: int = 160) -> str:
+    """Primeira linha não vazia do erro, curta, para eventos e cascata."""
+    linha = next((l.strip() for l in (texto or "").splitlines() if l.strip()), "")
+    return linha[:limite]
+
 
 @dataclass
 class Quota:
@@ -54,6 +69,12 @@ class Pedido:
     modelo: str | None = None
     permissao: str = "bypassPermissions"
     max_turnos: int | None = None
+    projeto: str = ""  # nome do projeto, para os eventos
+    sessao: str = ""  # id da sessão no Jig (não o do harness), para os eventos
+
+    @property
+    def harness(self) -> str:
+        return harness_de(self.provider)
 
 
 @dataclass
@@ -65,8 +86,21 @@ class Resposta:
     sem_quota: bool = False
     bloqueios: list[str] = field(default_factory=list)
     tokens: int = 0
+    # separados quando o harness informa; None = só o total é conhecido
+    tokens_entrada: int | None = None
+    tokens_cache: int | None = None
+    tokens_saida: int | None = None
+    minutos: float = 0.0
     provider: str = ""
-    modelo: str = ""
+    modelo: str = ""  # o nome real do modelo usado, quando o harness informa
+    sessao: str = ""  # id da sessão no Jig
+
+    def somar_tokens(self, outra: "Resposta") -> None:
+        self.tokens += outra.tokens
+        for campo in ("tokens_entrada", "tokens_cache", "tokens_saida"):
+            valor = getattr(outra, campo)
+            if valor is not None:
+                setattr(self, campo, (getattr(self, campo) or 0) + valor)
 
 
 def caminho_curto(caminho: str, cwd: Path) -> str:
@@ -90,21 +124,29 @@ def caminho_curto(caminho: str, cwd: Path) -> str:
 class Feed:
     """Mostra cada ação na hora e junta repetições seguidas numa linha "↳ mais N vezes"."""
 
-    def __init__(self, registro: Callable, prd: str, papel: str):
+    def __init__(self, registro: Callable, prd: str, papel: str, projeto: str = "", sessao: str = ""):
         self.registro, self.prd, self.papel = registro, prd, papel
+        self.base = {k: v for k, v in (("projeto", projeto), ("sessao", sessao)) if v}
         self.ultimo, self.repeticoes = None, 0
 
-    def __call__(self, texto: str) -> None:
+    @classmethod
+    def do_pedido(cls, registro: Callable, pedido: "Pedido") -> "Feed":
+        return cls(registro, pedido.prd, pedido.papel, pedido.projeto, pedido.sessao)
+
+    def __call__(self, texto: str, **dados) -> None:
         if texto == self.ultimo:
             self.repeticoes += 1
             return
         self.fechar()
         self.ultimo = texto
-        self.registro(texto, prd=self.prd, papel=self.papel)
+        self.registro(texto, prd=self.prd, papel=self.papel, **self.base, **dados)
+
+    def ferramenta(self, texto: str, ferramenta: str, alvo: str, ok: bool = True) -> None:
+        self(texto, tipo="ferramenta", ferramenta=ferramenta, alvo=alvo, ok=ok)
 
     def fechar(self) -> None:
         if self.repeticoes:
-            self.registro(f"  ↳ mais {self.repeticoes} vez(es)", prd=self.prd, papel=self.papel)
+            self.registro(f"  ↳ mais {self.repeticoes} vez(es)", prd=self.prd, papel=self.papel, **self.base)
         self.ultimo, self.repeticoes = None, 0
 
 

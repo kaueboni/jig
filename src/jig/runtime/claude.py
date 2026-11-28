@@ -12,27 +12,38 @@ from jig.runtime.base import Feed, Pedido, Quota, Resposta, caminho_curto
 from jig.trava import renovar_trava
 
 
-def _resumo_ferramenta(nome: str, entrada: dict, cwd) -> str:
+def _alvo(nome: str, entrada: dict, cwd) -> str:
+    """O arquivo ou comando em que a ferramenta age."""
     if nome == "Bash":
-        return f"Bash: {str(entrada.get('command', ''))[:120]}"
+        return str(entrada.get("command", ""))[:120]
     for campo in ("file_path", "path", "notebook_path"):
         if entrada.get(campo):
-            return f"{nome} {caminho_curto(entrada[campo], cwd)}"
+            return caminho_curto(entrada[campo], cwd)
     for campo in ("pattern", "url", "query", "skill"):
         if entrada.get(campo):
-            return f"{nome} {entrada[campo]}"
-    return nome
+            return str(entrada[campo])
+    return ""
+
+
+def _resumo_ferramenta(nome: str, entrada: dict, cwd) -> str:
+    alvo = _alvo(nome, entrada, cwd)
+    if nome == "Bash":
+        return f"Bash: {alvo}"
+    return f"{nome} {alvo}" if alvo else nome
+
+
+def tokens_do_uso(uso: dict | None) -> tuple[int, int | None, int | None, int | None]:
+    """(total, entrada, cache, saída) a partir do `usage` do Agent SDK."""
+    if not uso:
+        return 0, None, None, None
+    entrada = int(uso.get("input_tokens") or 0)
+    saida = int(uso.get("output_tokens") or 0)
+    cache = int(uso.get("cache_read_input_tokens") or 0) + int(uso.get("cache_creation_input_tokens") or 0)
+    return entrada + saida + cache, entrada, cache, saida
 
 
 def _total_tokens(uso: dict | None) -> int:
-    if not uso:
-        return 0
-    campos = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
-    return sum(int(uso.get(c) or 0) for c in campos)
-
-
-def _pct(v):
-    return "?" if v is None else f"{v:.0%}"
+    return tokens_do_uso(uso)[0]
 
 
 async def _uma_vez(pedido: Pedido, registro: Callable, quota: Quota, detalhe: bool, feed: Feed) -> tuple[Resposta, int | None]:
@@ -55,7 +66,7 @@ async def _uma_vez(pedido: Pedido, registro: Callable, quota: Quota, detalhe: bo
 
     def ao_bloquear(ferramenta: str, motivo: str) -> None:
         resposta.bloqueios.append(motivo)
-        registro(f"{ferramenta} recusado: {motivo}", prd=pedido.prd, papel=pedido.papel)
+        feed.ferramenta(f"{ferramenta} recusado: {motivo}", ferramenta, "", ok=False)
 
     opcoes = ClaudeAgentOptions(
         cwd=str(pedido.cwd),
@@ -85,6 +96,11 @@ async def _uma_vez(pedido: Pedido, registro: Callable, quota: Quota, detalhe: bo
         renovar_trava()
         if isinstance(msg, SystemMessage) and msg.subtype == "init":
             resposta.session_id = msg.data.get("session_id") or resposta.session_id
+            real = msg.data.get("model")
+            if real and real != resposta.modelo:
+                resposta.modelo = str(real)
+                registro(f"modelo: {real}", prd=pedido.prd, papel=pedido.papel, projeto=pedido.projeto,
+                         tipo="sessao_modelo", sessao=pedido.sessao, modelo=str(real))
             if msg.data.get("apiKeySource") not in (None, "none"):
                 resposta.erro = "a sessão usaria uma chave de API, não a assinatura"
                 resposta.tipo_erro = erros.AUTENTICACAO
@@ -97,14 +113,15 @@ async def _uma_vez(pedido: Pedido, registro: Callable, quota: Quota, detalhe: bo
         elif isinstance(msg, AssistantMessage):
             for bloco in msg.content:
                 if isinstance(bloco, ToolUseBlock):
-                    feed(_resumo_ferramenta(bloco.name, bloco.input, pedido.cwd))
+                    feed.ferramenta(_resumo_ferramenta(bloco.name, bloco.input, pedido.cwd), bloco.name, _alvo(bloco.name, bloco.input, pedido.cwd))
                 elif isinstance(bloco, TextBlock) and bloco.text.strip():
                     textos.append(bloco.text)
                     if detalhe:
                         feed(bloco.text.strip()[:400])
         elif isinstance(msg, ResultMessage):
             resposta.session_id = msg.session_id or resposta.session_id
-            resposta.tokens += _total_tokens(msg.usage)
+            total, entrada, cache, saida = tokens_do_uso(msg.usage)
+            resposta.somar_tokens(Resposta(tokens=total, tokens_entrada=entrada, tokens_cache=cache, tokens_saida=saida))
             if msg.is_error:
                 resposta.erro = "; ".join(msg.errors or []) or f"erro na sessão ({msg.subtype})"
                 status_http = getattr(msg, "api_error_status", None)
@@ -119,17 +136,20 @@ async def _uma_vez(pedido: Pedido, registro: Callable, quota: Quota, detalhe: bo
 
 
 async def rodar(pedido: Pedido, registro: Callable, quota: Quota, detalhe: bool = False) -> Resposta:
-    feed = Feed(registro, pedido.prd, pedido.papel)
-    inicio, semanal_antes, tokens = time.monotonic(), quota.semanal, 0
+    """Roda a sessão (com as novas tentativas de erro transitório). Não registra o fim: isso é do executor."""
+    feed = Feed.do_pedido(registro, pedido)
+    inicio = time.monotonic()
+    soma = Resposta()
     tentativas = list(erros.ESPERAS_TRANSITORIO)
     while True:
         resposta, status = await _uma_vez(pedido, registro, quota, detalhe, feed)
-        tokens += resposta.tokens
+        soma.somar_tokens(resposta)
         if resposta.tipo_erro == erros.TRANSITORIO and not resposta.sem_quota:
             if tentativas:
                 espera = tentativas.pop(0)
                 feed.fechar()
-                registro(f"erro transitório ({status or '?'}): nova tentativa em {espera}s", prd=pedido.prd, papel=pedido.papel)
+                registro(f"erro transitório ({status or '?'}): nova tentativa em {espera}s", prd=pedido.prd, papel=pedido.papel,
+                         projeto=pedido.projeto, sessao=pedido.sessao)
                 await anyio.sleep(espera)
                 if resposta.session_id:
                     pedido.resume = resposta.session_id
@@ -138,10 +158,8 @@ async def rodar(pedido: Pedido, registro: Callable, quota: Quota, detalhe: bool 
                 resposta.tipo_erro, resposta.sem_quota = erros.QUOTA, True
         break
     feed.fechar()
-    resposta.tokens = tokens
-    minutos = (time.monotonic() - inicio) / 60
-    registro(
-        f"terminou · {minutos:.0f} min · {tokens / 1000:.0f}k tokens · semana {_pct(semanal_antes)} → {_pct(quota.semanal)}",
-        prd=pedido.prd, papel=pedido.papel, tokens=tokens, minutos=round(minutos, 1), provider="anthropic",
+    resposta.tokens, resposta.tokens_entrada, resposta.tokens_cache, resposta.tokens_saida = (
+        soma.tokens, soma.tokens_entrada, soma.tokens_cache, soma.tokens_saida
     )
+    resposta.minutos = round((time.monotonic() - inicio) / 60, 1)
     return resposta
