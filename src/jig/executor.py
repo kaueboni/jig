@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Awaitable, Callable
 
-from jig import camadas, gitops, handoff as handoffmod, hitl, memoria, notificacao, prd as prdmod, regras as regrasmod
+from jig import camadas, config, gitops, handoff as handoffmod, hitl, memoria, notificacao, prd as prdmod, regras as regrasmod, troca
 from jig.config import modelo_do_papel, SECOES_PAPEL
 from jig.estado import EstadoCorrompido, EstadoPrd
 from jig.registro import home_jig
@@ -251,20 +251,36 @@ class Turno:
             criar_trava()
         renovar_trava(forcar=True)
 
-    def _alvos(self, papel: str) -> list[tuple[str, str]]:
+    def _alvos(self, papel: str, estado: EstadoPrd) -> list[tuple[str, str]]:
+        """(provider, modelo) na ordem de tentativa: a troca de harness do PRD, se houver; senão o
+        modelo do papel e o fallback."""
+        override = (estado.harness_override or {}).get(papel)
+        if override:
+            alvo = config.alvo_no_harness(self.cfg, papel, override)
+            if alvo is not None:
+                return [alvo]
         m = modelo_do_papel(self.cfg, papel)
         alvos = [(m.provider, m.model)]
         if m.tem_fallback and (m.fallback_provider, m.fallback_model) != alvos[0]:
             alvos.append((m.fallback_provider, m.fallback_model))
         return alvos
 
-    def _handoff(self, motivo: str) -> str:
+    def _trocar(self, papel: str, de: str, para: str, motivo: str, estado: EstadoPrd, prd_id: str, automatico: bool) -> dict | None:
         c = self._ctx
-        if c is None:
-            return ""
-        texto = handoffmod.montar(c.prd_id, c.branch, c.wt, c.estado, c.tarefa, motivo)
-        handoffmod.salvar(self.raiz, c.prd_id, texto)
-        return texto
+        h = troca.aplicar(self.raiz, self.projeto, prd_id, papel, de, para, motivo, estado, self.registro,
+                          wt=c.wt if c else None, docs=c.docs if c else "")
+        if automatico:
+            self._avisar("troca", f"{prd_id}: {papel} trocou de harness",
+                         f"{troca.NOMES.get(de, de)} → {troca.NOMES.get(para, para)} ({motivo.removeprefix('automático: ')})")
+        return h
+
+    def _trocas_pedidas(self, prd_id: str, estado: EstadoPrd) -> None:
+        """Aplica as trocas manuais pedidas enquanto o PRD rodava (valem a partir desta sessão)."""
+        for pedido in troca.pendentes(self.raiz, prd_id):
+            papel, para = pedido.get("papel"), pedido.get("para")
+            de = troca.harness_atual(self.cfg, estado, papel)
+            if papel and para and para != de:
+                self._trocar(papel, de, para, pedido.get("motivo") or "manual", estado, prd_id, automatico=False)
 
     async def sessao(
         self,
@@ -280,28 +296,44 @@ class Turno:
         rotulo: str = "",
         **kw,
     ) -> Resposta:
-        """Roda o papel no provedor configurado; sem quota, passa para o fallback com handoff.
+        """Roda o papel no harness da vez. Erro do harness (sobrecarga, 429, 5xx, credencial,
+        indisponível, sem quota) depois das novas tentativas troca o papel para o outro harness
+        configurado, com handoff; sem para onde ir, sem quota pausa e o resto estaciona.
 
         Cada tentativa é uma sessão do Jig, com `sessao_inicio` e `sessao_fim` no log."""
         self.checar_limites()
-        alvos = self._alvos(papel)
-        trocou_de: str | None = None
-        for provider, modelo in alvos:
-            if provider in self.esgotados:
-                trocou_de = trocou_de or provider
-                continue
-            # Sessões nunca atravessam provedores; no fallback, o papel retoma a própria sessão do
-            # fallback se já tiver uma neste PRD, e só recebe o handoff quando começa do zero.
+        self._trocas_pedidas(prd_id, estado)
+        tentados: set[tuple[str, str]] = set()
+        if com_handoff and handoffmod.aberto(self.raiz, prd_id, papel) is None:
+            atual = troca.harness_atual(self.cfg, estado, papel)
+            c = self._ctx
+            handoffmod.criar(self.raiz, self.projeto, prd_id, papel, atual, atual, com_handoff, estado,
+                             c.wt if c else wt, c.docs if c else "")
+        ultima_causa = ""
+        while True:
+            todos = self._alvos(papel, estado)
+            alvos = [a for a in todos if a not in tentados]
+            disponiveis = [a for a in alvos if a[0] not in self.esgotados]
+            if not disponiveis:
+                if any(a[0] in self.esgotados for a in todos) or not ultima_causa:
+                    raise Pausa(f"limite de quota atingido ({papel} sem provedor disponível)")
+                raise Estacionar(ultima_causa)
+            provider, modelo = disponiveis[0]
+            harness = harness_de(provider)
+            pulados = [a for a in alvos if a[0] in self.esgotados]
+            if pulados and not (estado.harness_override or {}).get(papel):
+                # o harness do papel está sem quota neste turno: troca para o PRD inteiro, com handoff
+                de = harness_de(pulados[0][0])
+                if de != harness:
+                    self._trocar(papel, de, harness, f"automático: {troca.NOMES.get(de, de)} sem quota", estado, prd_id, True)
+            tentados.add((provider, modelo))
+            # Sessões nunca atravessam provedores: o papel só retoma uma sessão do mesmo provedor e modelo.
             resume = estado.sessao(papel, provider, modelo) if retomar else None
-            texto = prompt
-            if trocou_de and resume is None:
-                texto += "\n\n" + self._handoff(f"o provedor {trocou_de} ficou sem quota; você continua o trabalho do papel {papel}")
-            elif com_handoff:
-                texto += "\n\n" + self._handoff(com_handoff)
             regras = regrasmod.para_prompt(self.raiz, papel)
             sid = novo_id_sessao()
-            mem = self._memoria(papel, prd_id, tarefa)
-            _, texto = camadas.montar(papel, self.raiz, texto, regras, mem.texto)
+            h = handoffmod.aberto(self.raiz, prd_id, papel)
+            mem = self._memoria(papel, prd_id, tarefa, h)
+            _, texto = camadas.montar(papel, self.raiz, prompt, regras, mem.texto)
             pedido = Pedido(
                 papel, texto, wt, prd_id,
                 resume=resume,
@@ -318,6 +350,8 @@ class Turno:
                 modelo=modelo or "", tarefa=tarefa, rodada=rodada, rotulo=rotulo, handoff=mem.handoff, memoria_tokens=mem.tokens,
                 regras=[x["id"] for x in regras],
             )
+            if h and mem.handoff:
+                handoffmod.entregar(self.raiz, h, sid, pedido.harness)
             for linha in mem.descricao():
                 self.registro(linha, prd=prd_id, papel=papel, sessao=sid, tipo="memoria")
             semanal_antes = self.quota.semanal
@@ -326,35 +360,45 @@ class Turno:
             r.modelo = r.modelo or modelo or ""
             self._fim_sessao(pedido, r, semanal_antes)
             salvar_quota(self.quota)
-            if r.sem_quota or r.tipo_erro == erros.QUOTA:
+            sem_quota = r.sem_quota or r.tipo_erro == erros.QUOTA
+            if sem_quota:
                 self.esgotados.add(provider)
                 estado.provedores_esgotados = sorted(self.esgotados)
-                proximos = [a for a in alvos if a[0] not in self.esgotados]
-                if proximos:
-                    self.registro(
-                        f"limite do provedor {provider} atingido em {papel}; alternando para {proximos[0][0]}/{proximos[0][1]}",
-                        prd=prd_id, papel="jig",
-                    )
-                    self._avisar("quota", f"{prd_id}: {provider} sem quota", f"{papel} segue em {proximos[0][0]}/{proximos[0][1]}")
-                trocou_de = provider
-                continue
-            if r.erro:
-                causa = f"{papel} ({pedido.harness} · {r.modelo or 'modelo do Claude Code'}): {r.erro}"
+            if r.erro or sem_quota:
+                causa = f"{papel} ({pedido.harness} · {r.modelo or 'modelo do Claude Code'}): {r.erro or 'sem quota'}"
                 if r.tipo_erro and r.tipo_erro != erros.DESCONHECIDO:
                     causa += f" [{r.tipo_erro}]"
+                ultima_causa = causa
+                if sem_quota or r.tipo_erro in erros.DO_HARNESS:
+                    outro = self._outro_harness(papel, harness, tentados)
+                    if outro is not None:
+                        motivo = f"automático: {troca.NOMES.get(harness, harness)} {erros.descrever(r.tipo_erro, r.erro or '')}"
+                        self._trocar(papel, harness, outro, motivo, estado, prd_id, automatico=True)
+                        continue
+                    if sem_quota:
+                        continue  # sem outro harness: o laço pausa o turno
                 raise Estacionar(causa)
             estado.guardar_sessao(papel, provider, modelo, r.session_id)
             self._guardar_resumo(papel, r, estado, prd_id, tarefa, rodada, pedido.harness)
             return r
-        raise Pausa(f"limite de quota atingido ({papel} sem provedor disponível)")
 
-    def _memoria(self, papel: str, prd_id: str, tarefa: str) -> memoria.Resumo:
+    def _outro_harness(self, papel: str, atual: str, tentados: set[tuple[str, str]]) -> str | None:
+        """O outro harness configurado para o papel (modelo ou fallback), se houver e não tiver falhado agora."""
+        m = modelo_do_papel(self.cfg, papel)
+        candidatos = [(m.provider, m.model)] + ([(m.fallback_provider, m.fallback_model)] if m.tem_fallback else [])
+        for provider, modelo in candidatos:
+            h = harness_de(provider)
+            if h != atual and (provider, modelo) not in tentados and provider not in self.esgotados:
+                return h
+        return None
+
+    def _memoria(self, papel: str, prd_id: str, tarefa: str, handoff: dict | None = None) -> memoria.Resumo:
         """O resumo do início da sessão (handoff aberto + páginas que interessam à tarefa)."""
         arquivos: list[str] = []
         if self._ctx is not None and tarefa.startswith("T"):
             arquivos = memoria.arquivos_da_tarefa(_ler(self._ctx.wt / self._ctx.docs / "plano.md"), tarefa)
         try:
-            return memoria.resumo(self.raiz, papel, prd_id, tarefa, arquivos)
+            return memoria.resumo(self.raiz, papel, prd_id, tarefa, arquivos, handoff=handoff)
         except Exception as e:  # a memória nunca derruba uma sessão
             self.registro(f"memória indisponível: {e}", prd=prd_id, papel="jig")
             return memoria.Resumo()
@@ -578,6 +622,8 @@ class Turno:
                     gitops.atualizar_pr(wt, estado.pr, self._corpo_pr(p, estado, lista))
 
             estado.fase = "fim"
+            estado.harness_override = {}  # a troca de harness vale até o fim do PRD
+            handoffmod.descartar_abertos(self.raiz, p.id)
             estado.salvar(self.raiz, p.id)
             if usar_pr:
                 if not estado.pr:  # o GitHub foi configurado depois (pendência sem-github)

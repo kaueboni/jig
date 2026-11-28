@@ -9,8 +9,12 @@ TRANSITORIO = "rate_limit_transitorio"  # sobrecarga ou burst: tenta de novo na 
 AUTENTICACAO = "autenticacao"
 REDE = "rede"
 CONFIGURACAO = "configuracao"
+INDISPONIVEL = "harness_indisponivel"  # o harness não sobe (não instalado, versão velha, porta)
 DESCONHECIDO = "desconhecido"
-TIPOS = (QUOTA, TRANSITORIO, AUTENTICACAO, REDE, CONFIGURACAO, DESCONHECIDO)
+TIPOS = (QUOTA, TRANSITORIO, AUTENTICACAO, REDE, CONFIGURACAO, INDISPONIVEL, DESCONHECIDO)
+
+# Erros do harness: depois das novas tentativas, o papel troca para o harness do fallback (com handoff).
+DO_HARNESS = (QUOTA, TRANSITORIO, AUTENTICACAO, REDE, INDISPONIVEL)
 
 # Esperas entre as tentativas de um erro transitório (segundos).
 ESPERAS_TRANSITORIO = (5, 15)
@@ -54,6 +58,18 @@ def classificar(status: int | None = None, mensagem: str = "") -> str:
     if re.search(r"overloaded|529|too many requests|rate.?limit", msg, re.IGNORECASE):
         return TRANSITORIO
     return DESCONHECIDO
+
+
+def descrever(tipo: str | None, erro: str = "") -> str:
+    """Rótulo curto para o motivo da troca: "sobrecarregado (529)", "sem quota", "credencial recusada"…"""
+    codigo = re.search(r"\b(429|5\d\d)\b", erro or "")
+    return {
+        QUOTA: "sem quota",
+        TRANSITORIO: "sobrecarregado" + (f" ({codigo.group(1)})" if codigo else ""),
+        AUTENTICACAO: "credencial recusada",
+        REDE: "fora do ar (rede)",
+        INDISPONIVEL: "indisponível",
+    }.get(tipo or "", "com erro")
 
 
 def fatal(tipo: str | None) -> bool:

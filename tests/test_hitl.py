@@ -101,7 +101,7 @@ def test_erro_vira_pendencia_e_retomar_continua(projeto):
         async def __call__(self, pedido, quota):
             if pedido.papel == "developer" and not Quebra.quebrou:
                 Quebra.quebrou = True
-                return Resposta(erro="credencial expirada", tipo_erro="autenticacao")
+                return Resposta(erro="disco cheio", tipo_erro="desconhecido")
             return await super().__call__(pedido, quota)
 
     _rodar_eventos(Quebra())

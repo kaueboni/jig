@@ -312,7 +312,7 @@ class HostOpencode:
         try:
             await self.iniciar()
         except ErroOpencode as e:
-            return self._falha(pedido, erros.CONFIGURACAO, str(e))
+            return self._falha(pedido, erros.INDISPONIVEL, str(e))
         directory = str(pedido.cwd)
         falha = await self._conferir_modelo(pedido, directory)
         if falha:

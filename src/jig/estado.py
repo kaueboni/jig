@@ -46,6 +46,8 @@ class EstadoPrd:
     resumos: list[dict] = field(default_factory=list)
     falhas: list[dict] = field(default_factory=list)
     falha_pendente: dict | None = None
+    # troca de harness (troca.py): {papel: harness}, limpa quando o PRD termina
+    harness_override: dict[str, str] = field(default_factory=dict)
 
     @staticmethod
     def caminho(raiz: Path, prd_id: str) -> Path:

@@ -550,3 +550,31 @@ def regras_descartar(rid: str = typer.Argument(...), projeto: str = typer.Option
         typer.echo(f"Erro: {e.args[0]}", err=True)
         raise typer.Exit(1)
     typer.echo(f"{rid.upper()} descartada.")
+
+
+@app.command()
+def trocar(
+    alvo: str = typer.Argument(..., help="O PRD: PRD-003 ou projeto/PRD-003."),
+    para: str = typer.Option(..., "--para", help="claude-code ou opencode."),
+    papel: str = typer.Option("developer", "--papel", help="tech-lead, advisor, developer ou auditor."),
+    projeto: str = typer.Option(None, "--projeto", "-p", help="Projeto, quando o id existe em mais de um."),
+) -> None:
+    """Troca o harness de um papel neste PRD, com handoff. Rodando, vale a partir da próxima sessão."""
+    from jig import hitl, troca
+    from jig.eventos import Registro
+
+    try:
+        local = hitl.localizar(alvo, projeto, cwd=Path.cwd())
+        r = troca.pedir(local, papel, para, registro=Registro(mostrar=None))
+    except (hitl.RespostaInvalida, troca.TrocaInvalida) as e:
+        typer.echo(f"Erro: {e}", err=True)
+        raise typer.Exit(1)
+    nome = troca.NOMES.get(r["para"], r["para"])
+    if r["situacao"] == "igual":
+        typer.echo(f"O {papel} do {local.prd_id} já está no {nome}.")
+    elif r["situacao"] == "pendente":
+        typer.echo(f"Pedido: o {papel} do {local.prd_id} passa para o {nome} a partir da próxima sessão (o handoff sai na hora da troca).")
+    elif r["handoff"]:
+        typer.echo(f"O {papel} do {local.prd_id} agora roda no {nome}. Handoff {r['handoff']} entregue na próxima sessão.")
+    else:
+        typer.echo(f"O {papel} do {local.prd_id} vai rodar no {nome} (o PRD ainda não rodou: sem handoff).")

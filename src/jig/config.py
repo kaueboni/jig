@@ -17,7 +17,7 @@ if sys.version_info >= (3, 11):
 else:  # pragma: no cover
     import tomli as tomllib
 
-PROVEDORES = ("anthropic", "google")
+PROVEDORES = ("anthropic", "google", "databricks")
 FALLBACK_PADRAO = ("google", "gemini-3.8-flash")
 
 PADRAO = {
@@ -31,7 +31,11 @@ PADRAO = {
     },
     # Avisos no desktop (veja notificacao.py). Eventos: pr, estacionado, quota, fim.
     # `persistente`: eventos que ficam na tela até o clique (ou true/false para todos).
-    "notificacao": {"desktop": True, "eventos": ["pr", "estacionado", "quota", "fim"], "persistente": ["pr", "estacionado"]},
+    "notificacao": {"desktop": True, "eventos": ["pr", "estacionado", "quota", "fim", "troca"], "persistente": ["pr", "estacionado"]},
+    # Modelo usado quando um papel troca para um harness que não é o dele nem o do fallback.
+    # [harness.claude-code] modelo = "claude-sonnet-5-5"
+    # [harness.opencode] provider = "databricks" (o id no OpenCode), modelo = "..."
+    "harness": {"claude-code": {"modelo": ""}, "opencode": {"provider": "", "modelo": ""}},
 }
 
 # papel (como aparece no código) → seção no config.toml
@@ -89,6 +93,8 @@ def carregar(raiz: Path) -> dict:
         else:
             final[secao] = valor
     final["modelos"] = _modelos(dados)
+    harness = dados.get("harness") if isinstance(dados.get("harness"), dict) else {}
+    final["harness"] = {nome: {**padrao, **(harness.get(nome) or {})} for nome, padrao in PADRAO["harness"].items()}
     return final
 
 
@@ -110,3 +116,20 @@ def precisa_opencode(cfg: dict) -> bool:
         if m.provider != "anthropic" or (m.tem_fallback and m.fallback_provider != "anthropic"):
             return True
     return False
+
+
+def alvo_no_harness(cfg: dict, papel: str, harness: str) -> tuple[str, str] | None:
+    """(provider, modelo) do papel num harness: o fallback do papel, se for daquele harness; senão o
+    próprio modelo do papel, se for; senão `[harness.<nome>]` do config. None se não houver como."""
+    from jig.runtime.base import CLAUDE_CODE, harness_de
+
+    m = modelo_do_papel(cfg, papel)
+    if m.tem_fallback and harness_de(m.fallback_provider) == harness:
+        return m.fallback_provider, m.fallback_model
+    if harness_de(m.provider) == harness:
+        return m.provider, m.model
+    h = (cfg.get("harness") or {}).get(harness) or {}
+    if harness == CLAUDE_CODE:
+        return "anthropic", str(h.get("modelo") or "")
+    provider, modelo = str(h.get("provider") or ""), str(h.get("modelo") or "")
+    return (provider, modelo) if provider and modelo else None

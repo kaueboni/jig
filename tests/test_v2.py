@@ -5,7 +5,7 @@ import json
 import anyio
 import pytest
 
-from jig import config, executor, gitops, prd
+from jig import config, executor, gitops, handoff, prd
 from jig.estado import EstadoCorrompido, EstadoPrd
 from jig.guarda import avaliar
 from jig.runtime import erros
@@ -109,7 +109,7 @@ def test_retomada_exata_da_rodada(projeto):
     _rodar(roteiro)
     dev = next(p for p in roteiro.pedidos if p.papel == "developer")
     assert "falta teste" in dev.prompt  # retoma com o retorno da rodada anterior
-    assert "Handoff do Jig" in dev.prompt  # e com o handoff (a worktree tinha mudança pendente)
+    assert "Handoff H1" in dev.prompt and "retomando" in dev.prompt  # e com o handoff (a worktree tinha mudança pendente)
     assert EstadoPrd.carregar(projeto, "PRD-001").feitas == ["T1", "T2"]
 
 
@@ -134,18 +134,22 @@ def test_quota_do_claude_aciona_fallback_com_handoff(projeto):
     assert resumo["estacionado"] == ["app/PRD-001"]  # sem GitHub: termina estacionado com tudo pronto
     google = [p for p in roteiro.pedidos if p.provider == "google"]
     assert google and google[0].papel == "developer"
-    assert "Handoff do Jig" in google[0].prompt and "parcial.py" in google[0].prompt
+    memoria_dev = google[0].prompt.split("## Tarefa")[0]
+    assert "Handoff H1 (Claude Code → OpenCode): automático: Claude Code sem quota" in memoria_dev
+    assert "parcial.py" in memoria_dev
     assert google[0].resume is None  # sessão nunca reaproveitada entre provedores
     devs_google = [p for p in google if p.papel == "developer"]
-    assert devs_google[1].resume == "s-dev"  # no fallback, retoma a própria sessão do Gemini
-    assert "Handoff do Jig" not in devs_google[1].prompt
+    assert devs_google[1].resume == "s-dev"  # no fallback, retoma a própria sessão do OpenCode
+    assert "Handoff H" not in devs_google[1].prompt  # entregue uma vez só
     # depois de esgotar, o resto do turno vai direto para o fallback
     depois = roteiro.pedidos[roteiro.pedidos.index(google[0]):]
     assert all(p.provider == "google" for p in depois)
-    assert any("alternando para google/" in e for e in eventos)
+    assert any("developer: Claude Code → OpenCode (automático: Claude Code sem quota) · handoff H1" in e for e in eventos)
     wt = projeto / ".jig" / "worktrees" / "PRD-001"
     assert "parcial.py" in gitops.git(wt, "log", "--name-only", "--format=")  # trabalho parcial preservado
-    assert (projeto / ".jig" / "estado" / "PRD-001-handoff.md").exists()
+    h1 = handoff.listar(projeto)[-1]
+    assert h1["id"] == "H1" and h1["status"] == "consumido" and h1["entregue"]["harness"] == "opencode"
+    assert EstadoPrd.carregar(projeto, "PRD-001").harness_override == {}  # limpa no fim do PRD
 
 
 def test_quota_sem_fallback_pausa(projeto):
@@ -155,14 +159,24 @@ def test_quota_sem_fallback_pausa(projeto):
     assert prd.ler(projeto / BACKLOG).status == "pronto"
 
 
-def test_erro_de_autenticacao_estaciona_sem_fallback(projeto):
-    class Expirado(Roteiro):
-        async def __call__(self, pedido, quota):
-            if pedido.papel == "developer":
-                self.pedidos.append(pedido)
-                return Resposta("", erro="401 token expirado", tipo_erro=erros.AUTENTICACAO)
-            return await super().__call__(pedido, quota)
+class Expirado(Roteiro):
+    async def __call__(self, pedido, quota):
+        if pedido.papel == "developer" and pedido.provider == "anthropic":
+            self.pedidos.append(pedido)
+            return Resposta("", erro="401 token expirado", tipo_erro=erros.AUTENTICACAO)
+        return await super().__call__(pedido, quota)
 
+
+def test_erro_de_credencial_troca_de_harness(projeto):
+    roteiro = Expirado()
+    resumo, eventos = _rodar(roteiro)
+    assert EstadoPrd.carregar(projeto, "PRD-001").feitas == ["T1", "T2"]
+    assert [p.provider for p in roteiro.pedidos if p.papel == "developer"][:2] == ["anthropic", "google"]
+    assert any("Claude Code → OpenCode (automático: Claude Code credencial recusada)" in e for e in eventos)
+
+
+def test_erro_de_credencial_sem_fallback_estaciona(projeto):
+    _sem_fallback(projeto)
     roteiro = Expirado()
     resumo, _ = _rodar(roteiro)
     assert resumo["estacionado"] == ["app/PRD-001"]

@@ -224,6 +224,15 @@ def diff(wt: Path, limite: int = 60_000) -> str:
     return texto if len(texto) <= limite else texto[:limite] + "\n[diff cortado]"
 
 
+def diff_stat(wt: Path) -> str:
+    """`git diff --stat` do que ainda não foi commitado, incluindo arquivos novos."""
+    git(wt, "add", "-A", *_pathspec(wt))
+    try:
+        return git(wt, "-c", "core.quotepath=false", "diff", "--cached", "--stat")
+    finally:
+        git(wt, "reset", "-q")
+
+
 def commit(wt: Path, mensagem: str) -> str | None:
     git(wt, "add", "-A", *_pathspec(wt))
     if not git(wt, "diff", "--cached", "--name-only"):
