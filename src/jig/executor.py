@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Awaitable, Callable
 
-from jig import gitops, handoff as handoffmod, hitl, notificacao, prd as prdmod
+from jig import camadas, gitops, handoff as handoffmod, hitl, notificacao, prd as prdmod
 from jig.config import modelo_do_papel, SECOES_PAPEL
 from jig.estado import EstadoCorrompido, EstadoPrd
 from jig.registro import home_jig
@@ -37,14 +37,6 @@ LEITURA = ["Read", "Grep", "Glob", "Skill"]
 ESCRITA = ["Write", "Edit"]
 TAREFA = re.compile(r"^\s*-\s*\[( |x|X)\]\s*(T\d+)\s*[:.)\-–—]\s*(.+?)\s*$", re.MULTILINE)
 VEREDITO = re.compile(r"\bVEREDITO\**\s*:\s*\**\s*(APROVADO|REPROVADO)\b", re.IGNORECASE)
-PERGUNTA_SUGESTAO = (
-    "Se reprovar ou bloquear, o dono do projeto vai decidir: antes do fim, escreva uma linha `PERGUNTA:` com a decisão "
-    "que só ele pode tomar, numa frase só, e uma linha `SUGESTAO:` com a resposta que você recomenda."
-)
-SKILLS = (
-    "Antes de começar, veja as skills do projeto (ferramenta Skill) e as instruções em CLAUDE.md/AGENTS.md, "
-    "se existirem, e siga-as."
-)
 
 
 # ---------------------------------------------------------------- quota em disco
@@ -89,18 +81,12 @@ def dentro_da_janela(janela: str, agora: datetime | None = None) -> bool:
 
 
 def _prompt_techlead(prd_texto: str, docs: str, partes: list[dict]) -> str:
-    return f"""Você é o tech-lead do Jig. Leia o PRD abaixo e o código do repositório, e escreva dois arquivos:
+    return f"""Leia o PRD abaixo e o código do repositório, e escreva dois arquivos:
 
 1. `{docs}/spec.md`: a spec técnica. Como a feature vai ser feita neste código: arquivos que mudam, contratos (entradas e saídas de funções, APIs, eventos), riscos e o que os testes precisam cobrir. Curta e concreta.
-2. `{docs}/plano.md`: as tarefas, na ordem, cada uma pequena o bastante para um developer fazer e testar sozinho. Use EXATAMENTE este formato, uma linha por tarefa, seguida de 1 a 3 linhas explicando:
+2. `{docs}/plano.md`: as tarefas, na ordem, no formato do processo.
 
-- [ ] T1: título curto
-  O que fazer e qual teste prova que ficou pronto.
-- [ ] T2: ...
-
-{SKILLS}
-
-Regras: não escreva código nem testes; só esses dois arquivos, e só dentro de `{docs}/`. Cada critério de aceite do PRD precisa estar coberto por alguma tarefa. Comandos de verificação do projeto: {json.dumps(partes, ensure_ascii=False)}.
+Comandos de verificação do projeto: {json.dumps(partes, ensure_ascii=False)}.
 
 PRD:
 {prd_texto}"""
@@ -122,15 +108,9 @@ Atualize `{docs}/spec.md` e `{docs}/plano.md` (mantendo o formato `- [ ] T1: tí
 
 
 def _prompt_revisao_spec(prd_texto: str, docs: str) -> str:
-    return f"""Você é o advisor do Jig e decide em nome do dono do projeto. Revise `{docs}/spec.md` e `{docs}/plano.md` contra o PRD abaixo e o código. Você só lê: não edita arquivos nem roda comandos.
-
-{SKILLS}
+    return f"""Revise `{docs}/spec.md` e `{docs}/plano.md` contra o PRD abaixo e o código.
 
 Aprove se a spec é viável neste código, cobre todos os critérios de aceite e respeita o "Fora de escopo" e os "Limites do advisor". Se reprovar, liste só os problemas que impedem a implementação, cada um com a correção.
-
-{PERGUNTA_SUGESTAO}
-
-Termine com uma linha exatamente assim: VEREDITO: APROVADO ou VEREDITO: REPROVADO
 
 PRD:
 {prd_texto}"""
@@ -138,13 +118,9 @@ PRD:
 
 def _prompt_developer(tarefa: tuple[str, str, bool], docs: str, partes: list[dict], retorno: str | None) -> str:
     tid, titulo, _ = tarefa
-    base = f"""Você é o developer do Jig. Implemente SOMENTE a tarefa {tid} ("{titulo}") de `{docs}/plano.md`, seguindo `{docs}/spec.md` e o PRD em `{docs}/prd.md`.
+    base = f"""Implemente a tarefa {tid} ("{titulo}") de `{docs}/plano.md`, seguindo `{docs}/spec.md` e o PRD em `{docs}/prd.md`. A pasta de docs do PRD é `{docs}/`.
 
-{SKILLS}
-
-Use TDD: escreva ou ajuste o teste primeiro, veja falhar, implemente, veja passar. Rode os testes e o lint das partes que você mexer: {json.dumps(partes, ensure_ascii=False)}.
-
-Não faça commit, push nem mude de branch (o Jig faz isso). Não instale dependência nova. Não mexa em tarefas futuras, em `{docs}/`, em `.claude/` nem em `.opencode/`. Termine com um resumo de 3 a 5 linhas do que mudou."""
+Rode os testes e o lint das partes que você mexer: {json.dumps(partes, ensure_ascii=False)}."""
     if retorno:
         base += f"\n\nA rodada anterior desta tarefa foi recusada. Corrija exatamente isto:\n{retorno}"
     return base
@@ -152,29 +128,19 @@ Não faça commit, push nem mude de branch (o Jig faz isso). Não instale depend
 
 def _prompt_auditor(tarefa: tuple[str, str, bool], docs: str, diff: str, verificacoes: str) -> str:
     tid, titulo, _ = tarefa
-    return f"""Você é o auditor do Jig. Audite a tarefa {tid} ("{titulo}") de `{docs}/plano.md`, contra `{docs}/spec.md` e `{docs}/prd.md`. Você só lê: não edita arquivos nem roda comandos (o Jig já rodou os testes e o lint).
-
-{SKILLS}
-
-Confira: a tarefa foi feita por inteiro e só ela; há teste que prova o comportamento; nada fora do escopo; nada que viole os "Limites do advisor" do PRD (por exemplo, dependência nova); código legível e coerente com o resto do projeto.
+    return f"""Audite a tarefa {tid} ("{titulo}") de `{docs}/plano.md`, contra `{docs}/spec.md` e `{docs}/prd.md`.
 
 Verificações que o Jig já rodou:
 {verificacoes}
 
 Mudanças da tarefa:
-{diff}
-
-Se reprovar, liste só os itens críticos ou importantes, cada um com a correção esperada. Termine com uma linha exatamente assim: VEREDITO: APROVADO ou VEREDITO: REPROVADO"""
+{diff}"""
 
 
 def _prompt_diagnostico(tarefa: tuple[str, str, bool], docs: str, historico: list[str]) -> str:
     tid, titulo, _ = tarefa
     pareceres = "\n\n---\n\n".join(historico)
-    return f"""Você é o advisor do Jig. A tarefa {tid} ("{titulo}") de `{docs}/plano.md` foi recusada em todas as rodadas. Leia os pareceres abaixo e o código atual na worktree (só leitura), e diga em até 10 linhas: a causa raiz e a correção que o developer deve fazer. Se a tarefa for impossível sem algo que você não pode decidir (mudança irreversível, dependência nova, algo fora do PRD), comece a resposta com "BLOQUEIO:" e explique.
-
-{PERGUNTA_SUGESTAO}
-
-{SKILLS}
+    return f"""A tarefa {tid} ("{titulo}") de `{docs}/plano.md` foi recusada em todas as rodadas. Leia os pareceres abaixo e o código atual na worktree (só leitura), e diga em até 10 linhas: a causa raiz e a correção que o developer deve fazer.
 
 Pareceres:
 {pareceres}"""
@@ -332,6 +298,7 @@ class Turno:
                 texto += "\n\n" + self._handoff(f"o provedor {trocou_de} ficou sem quota; você continua o trabalho do papel {papel}")
             elif com_handoff:
                 texto += "\n\n" + self._handoff(com_handoff)
+            _, texto = camadas.montar(papel, self.raiz, texto)
             pedido = Pedido(
                 papel, texto, wt, prd_id,
                 resume=resume,
