@@ -255,14 +255,16 @@ def gerar_config(d: Deteccao) -> str:
 
 
 def _modelos_toml() -> str:
-    """Um bloco por papel. O Claude roda pela assinatura (Agent SDK); o Gemini pelo OpenCode.
-    Quando a quota do Claude acaba, o papel passa para o fallback até o fim do turno."""
+    """Um bloco por papel. anthropic roda no Claude Code (Agent SDK); qualquer outro provedor roda no
+    OpenCode. Erro do harness (sobrecarga, quota, credencial) passa o papel para o fallback, com handoff."""
     from jig.config import FALLBACK_PADRAO
 
     fp, fm = FALLBACK_PADRAO
     blocos = [
-        "\n# Modelo de cada papel. provider: anthropic (assinatura Claude) ou google (Gemini via OpenCode).\n"
-        '# model vazio no anthropic = o padrão do Claude Code. Nunca ponha chaves aqui.\n'
+        "\n# Modelo de cada papel. provider: anthropic (Claude Code) ou o id do provedor no OpenCode\n"
+        "# (ex.: databricks para o AI Gateway, google). model vazio no anthropic = o padrão do Claude Code.\n"
+        "# Nunca ponha chaves aqui: elas ficam no Claude Code e no OpenCode.\n"
+        "# Para trocar de harness sem fallback daquele lado: [harness.opencode] provider e modelo.\n"
     ]
     for secao, modelo in (("tech_lead", ""), ("advisor", "opus"), ("developer", ""), ("auditor", "")):
         blocos.append(
