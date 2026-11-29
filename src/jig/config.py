@@ -17,7 +17,7 @@ if sys.version_info >= (3, 11):
 else:  # pragma: no cover
     import tomli as tomllib
 
-PROVEDORES = ("anthropic", "google", "databricks")
+PROVEDORES = ("anthropic", "openrouter", "google", "databricks")
 FALLBACK_PADRAO = ("google", "gemini-3.8-flash")
 
 PADRAO = {
@@ -34,7 +34,7 @@ PADRAO = {
     "notificacao": {"desktop": True, "eventos": ["pr", "estacionado", "quota", "fim", "troca"], "persistente": ["pr", "estacionado"]},
     # Modelo usado quando um papel troca para um harness que não é o dele nem o do fallback.
     # [harness.claude-code] modelo = "claude-sonnet-5-5"
-    # [harness.opencode] provider = "databricks" (o id no OpenCode), modelo = "..."
+    # [harness.opencode] provider = "openrouter" (o id no OpenCode), modelo = "..."
     "harness": {"claude-code": {"modelo": ""}, "opencode": {"provider": "", "modelo": ""}},
 }
 

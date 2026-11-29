@@ -5,8 +5,14 @@
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const kfmt = n => { n = Number(n) || 0; return n >= 1e6 ? (n / 1e6).toFixed(1).replace('.', ',') + 'M' : n >= 1000 ? Math.round(n / 1000) + 'k' : String(Math.round(n)); };
-const HAR = {'claude-code': {nome: 'Claude Code', sub: 'conta enterprise', cor: 'var(--claude)'}, opencode: {nome: 'OpenCode', sub: 'AI Gateway da Databricks', cor: 'var(--gemini)'}};
+// sub: os provedores que o config usa em cada harness (vem do /api/retrato, ex.: OpenCode · OpenRouter)
+const HAR = {'claude-code': {nome: 'Claude Code', sub: '', cor: 'var(--claude)'}, opencode: {nome: 'OpenCode', sub: '', cor: 'var(--gemini)'}};
 const corDe = h => HAR[h]?.cor || 'var(--wait)';
+const grupo = h => `${esc(HAR[h]?.nome || h)}${HAR[h]?.sub ? ` <span>· ${esc(HAR[h].sub)}</span>` : ''}`;
+const viaProvedor = () => {
+  const ls = Object.values(HAR).filter(h => h.sub).map(h => `o ${h.nome} usa ${esc(h.sub)}`);
+  return ls.length ? ' ' + ls.join('; ').replace(/^o/, 'O') + '.' : '';
+};
 
 /* ---------- ícones ---------- */
 const ICO = {
@@ -85,6 +91,7 @@ async function carregarRetrato() {
   const dados = await api('/api/retrato');
   S.offset = Date.now() - Date.parse(dados.agora);
   prepararSpans(dados);
+  for (const h of Object.keys(HAR)) HAR[h].sub = (dados.harnesses?.[h] || []).join(', ');
   S.data = dados;
 }
 async function carregarExtras() {
@@ -465,7 +472,7 @@ function vistaAgente(papel) {
     return `<div class="layer"><header><b>${esc(c.nome)}</b><code>${esc(origem)}</code></header>${c.texto ? `<pre>${esc(c.texto)}</pre>` : `<div class="vazio">${c.chave === 'globais' || c.chave === 'projeto' ? 'Vazio (crie o arquivo para preencher).' : 'Nada por enquanto.'}</div>`}</div>`;
   };
   return `<div class="crumbs">Agentes · ${esc(pj)}${S.proj === 'todos' ? ' (escolha o projeto no topo da barra lateral)' : ''}</div><h1 class="dtitle">${esc(papel)}</h1>
-    <div class="meta"><span class="pill"><i style="width:8px;height:8px;border-radius:50%;background:${corDe(a.harness)};display:inline-block"></i>${esc(HAR[a.harness]?.nome || a.harness)} · ${esc(HAR[a.harness]?.sub || '')}</span><span class="pill">modelo ${esc(a.modelo)}</span>${a.fallback ? `<span class="pill">fallback: ${esc(HAR[a.fallback.harness]?.nome || '')} · ${esc(a.fallback.modelo)}</span>` : '<span class="pill">sem fallback</span>'}</div>
+    <div class="meta"><span class="pill"><i style="width:8px;height:8px;border-radius:50%;background:${corDe(a.harness)};display:inline-block"></i>${esc(HAR[a.harness]?.nome || a.harness)}${a.provedor ? ' · ' + esc(a.provedor) : ''}</span><span class="pill">modelo ${esc(a.modelo)}</span>${a.fallback ? `<span class="pill">fallback: ${esc(HAR[a.fallback.harness]?.nome || '')}${a.fallback.provedor ? ' · ' + esc(a.fallback.provedor) : ''} · ${esc(a.fallback.modelo)}</span>` : '<span class="pill">sem fallback</span>'}</div>
     ${a.camadas.map(camada).join('')}
     <details class="final" data-keep="final-${esc(papel)}" ${S.abertos.has('final-' + papel) ? 'open' : ''}><summary>Ver o prompt final que o ${esc(papel)} recebe</summary><pre>${esc(a.prompt)}</pre></details>
     <p class="ro">O painel só mostra. Para mudar, edite os arquivos indicados (pasta pessoal do projeto: ${esc(dados.pasta_pessoal)}); o modelo e o harness ficam em .jig/config.toml. Os agentes também leem o CLAUDE.md, o AGENTS.md e as skills do repositório.</p>`;
@@ -511,8 +518,8 @@ function vistaTokens() {
   let t1 = '', t2 = '';
   for (const har of ['claude-code', 'opencode']) {
     const ls = modelos.filter(l => l.harness === har).sort((a, b) => b.total - a.total); if (!ls.length) continue;
-    t1 += `<tr class="grp"><td colspan="7">${HAR[har].nome} <span>· ${HAR[har].sub}</span></td></tr>` + ls.map(l => `<tr><td>${nome(l)}</td>${cel(l)}<td>${spark(l)}</td></tr>`).join('');
-    t2 += `<tr class="grp"><td colspan="6">${HAR[har].nome} <span>· ${HAR[har].sub}</span></td></tr>` + ls.map(l => {
+    t1 += `<tr class="grp"><td colspan="7">${grupo(har)}</td></tr>` + ls.map(l => `<tr><td>${nome(l)}</td>${cel(l)}<td>${spark(l)}</td></tr>`).join('');
+    t2 += `<tr class="grp"><td colspan="6">${grupo(har)}</td></tr>` + ls.map(l => {
       const ps = porProj.filter(x => x.harness === l.harness && x.modelo === l.modelo).sort((a, b) => b.total - a.total);
       return `<tr class="sub"><td colspan="6">${nome(l)}</td></tr>` + ps.map(q => `<tr><td class="ind">${esc(q.projeto)}</td>${cel(q)}</tr>`).join('');
     }).join('');
@@ -520,7 +527,7 @@ function vistaTokens() {
   const cab = '<th>Entrada</th><th>Cache</th><th>Saída</th><th>Total</th><th>Sessões</th>';
   const vazio = !modelos.length ? '<div class="empty"><b>Nenhuma sessão nos últimos 7 dias</b>Os tokens aparecem aqui assim que um turno rodar.</div>' : '';
   return `<div class="crumbs">Tokens · ${esc(S.proj === 'todos' ? 'todos os projetos' : S.proj)}</div><h1 class="dtitle">Tokens dos últimos 7 dias</h1>
-    <p class="ctx">Cada modelo tem a sua conta: os números não somam modelos diferentes. O Claude Code usa a conta enterprise; o OpenCode passa pelo AI Gateway da Databricks.</p>${vazio}
+    <p class="ctx">Cada modelo tem a sua conta: os números não somam modelos diferentes.${viaProvedor()}</p>${vazio}
     ${modelos.length ? `<h3><span>Por harness e modelo</span><span>últimos 7 dias</span></h3>
     <div class="tkwrap"><table class="tk"><thead><tr><th>Harness · modelo</th>${cab}<th>7 dias</th></tr></thead><tbody>${t1}</tbody></table></div>
     <h3><span>Por harness, modelo e projeto</span></h3>

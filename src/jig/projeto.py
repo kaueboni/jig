@@ -262,7 +262,7 @@ def _modelos_toml() -> str:
     fp, fm = FALLBACK_PADRAO
     blocos = [
         "\n# Modelo de cada papel. provider: anthropic (Claude Code) ou o id do provedor no OpenCode\n"
-        "# (ex.: databricks para o AI Gateway, google). model vazio no anthropic = o padrão do Claude Code.\n"
+        "# (ex.: openrouter, google). model vazio no anthropic = o padrão do Claude Code.\n"
         "# Nunca ponha chaves aqui: elas ficam no Claude Code e no OpenCode.\n"
         "# Para trocar de harness sem fallback daquele lado: [harness.opencode] provider e modelo.\n"
     ]

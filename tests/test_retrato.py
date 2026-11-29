@@ -139,3 +139,15 @@ def test_espera_fecha_quando_voce_responde(projeto):
     p = _prd(retrato.retrato(), "app/PRD-001")
     espera = next(s for s in p["spans"] if s["res"] == "espera")
     assert espera["fim"] is not None and p["status"] == "fila"
+
+
+def test_provedores_vem_do_config_e_nao_de_nome_fixo(projeto):
+    cfg = projeto / ".jig" / "config.toml"
+    cfg.write_text(cfg.read_text(encoding="utf-8")
+                   + '\n[harness.opencode]\nprovider = "openrouter"\nmodelo = "qualquer/modelo"\n', encoding="utf-8")
+    dados = retrato.retrato()
+    assert "OpenRouter" in dados["harnesses"]["opencode"]
+    assert dados["harnesses"]["claude-code"] == ["Anthropic"]
+    eq = dados["projetos"][0]["equipe"]["developer"]
+    assert eq["provedor"] == retrato.nome_provedor(eq["provider"])
+    assert retrato.nome_provedor("meu-gateway") == "meu-gateway"

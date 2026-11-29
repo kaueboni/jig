@@ -184,6 +184,29 @@ def _nome_modelo(modelo: str, harness: str, projeto: str, papel: str, vistos: di
     return modelo or vistos.get(("", "", harness)) or "definido pelo Claude Code"
 
 
+NOMES_PROVEDOR = {"anthropic": "Anthropic", "openrouter": "OpenRouter", "google": "Google", "databricks": "Databricks",
+                  "openai": "OpenAI", "azure": "Azure", "bedrock": "Amazon Bedrock", "vertex": "Vertex AI", "ollama": "Ollama"}
+
+
+def nome_provedor(provider: str) -> str:
+    """Nome de exibição do provedor; um id desconhecido aparece como está no config."""
+    return NOMES_PROVEDOR.get((provider or "").lower(), provider or "")
+
+
+def provedores(cfg: dict) -> dict[str, set[str]]:
+    """Harness → ids dos provedores que o config usa nele (papéis, fallbacks e [harness.*])."""
+    usados: dict[str, set[str]] = {}
+    for papel in PAPEIS:
+        m = config.modelo_do_papel(cfg, papel)
+        for prov in (m.provider, m.fallback_provider if m.tem_fallback else ""):
+            if prov:
+                usados.setdefault(harness_de(prov), set()).add(prov)
+    extra = (cfg.get("harness") or {}).get("opencode", {}).get("provider")
+    if extra:
+        usados.setdefault(harness_de(extra), set()).add(extra)
+    return usados
+
+
 def equipe(cfg: dict, projeto: str, vistos: dict) -> dict[str, dict]:
     saida = {}
     for papel in PAPEIS:
@@ -192,8 +215,8 @@ def equipe(cfg: dict, projeto: str, vistos: dict) -> dict[str, dict]:
         fb = None
         if m.tem_fallback:
             hf = harness_de(m.fallback_provider)
-            fb = {"harness": hf, "provider": m.fallback_provider, "modelo": _nome_modelo(m.fallback_model, hf, projeto, papel, vistos)}
-        saida[papel] = {"harness": h, "provider": m.provider, "modelo": _nome_modelo(m.model, h, projeto, papel, vistos), "fallback": fb}
+            fb = {"harness": hf, "provider": m.fallback_provider, "provedor": nome_provedor(m.fallback_provider), "modelo": _nome_modelo(m.fallback_model, hf, projeto, papel, vistos)}
+        saida[papel] = {"harness": h, "provider": m.provider, "provedor": nome_provedor(m.provider), "modelo": _nome_modelo(m.model, h, projeto, papel, vistos), "fallback": fb}
     return saida
 
 
@@ -244,6 +267,7 @@ def retrato() -> dict:
     painel = ler_painel()
     lidos = set(painel["vistos"])
     projetos, prds, inbox = [], [], []
+    usados: dict[str, set[str]] = {}
     for proj in listar_projetos():
         nome, raiz = proj["nome"], Path(proj["caminho"])
         base = {"nome": nome, "caminho": str(raiz), "id": caminhos.id_projeto(raiz), "pendencias": 0, "ok": True}
@@ -256,6 +280,8 @@ def retrato() -> dict:
             projetos.append({**base, "ok": False, "erro": f"config.toml inválido: {e}", "equipe": {}})
             continue
         base["equipe"] = equipe(cfg, nome, vistos)
+        for h, ps in provedores(cfg).items():
+            usados.setdefault(h, set()).update(ps)
         backlog = raiz / ".jig" / "backlog"
         lista = prdmod.listar(backlog)
         abertos = [h for h in handoff.listar(raiz) if h.get("status") == "aberto"]
@@ -315,7 +341,10 @@ def retrato() -> dict:
         inbox.append({"id": f"fim:{fim.get('hora')}", "tipo": "fim", "t": fim.get("hora"), "lido": False, "proj": None,
                       "motivo": fim.get("motivo") or "", "prs": fim.get("prs") or [], "estacionados": fim.get("estacionados") or []})
     inbox.sort(key=lambda i: i.get("t") or "", reverse=True)
-    return {"agora": datetime.now().isoformat(timespec="seconds"), "turno": turno, "projetos": projetos, "prds": prds, "inbox": inbox}
+    # harness → provedores configurados, para o painel mostrar "OpenCode · OpenRouter" sem nome fixo
+    harnesses = {h: sorted({nome_provedor(p) for p in ps}) for h, ps in usados.items()}
+    return {"agora": datetime.now().isoformat(timespec="seconds"), "turno": turno, "projetos": projetos, "prds": prds, "inbox": inbox,
+            "harnesses": harnesses}
 
 
 # ---------------------------------------------------------------- tokens
