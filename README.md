@@ -4,7 +4,7 @@ Na engenharia e na marcenaria, um jig (gabarito) firma a peça e guia a ferramen
 
 O Jig é um orquestrador em Python que coloca agentes autônomos de código nos trilhos, combinando handoffs determinísticos, gates rígidos de qualidade e execução multi-harness. Você coloca os PRDs na fila, deixa uma equipe estruturada de agentes planejar, implementar e auditar o trabalho, e só entra quando uma decisão realmente precisa de você — ou quando o Pull Request final estiver pronto para o seu merge.
 
-- **Harnesses:** Claude Code (Claude Agent SDK) e OpenCode (por exemplo, pelo AI Gateway da Databricks), por papel e como fallback um do outro.
+- **Harnesses:** Claude Code (Claude Agent SDK) e OpenCode (por exemplo, com modelos do OpenRouter), por papel e como fallback um do outro.
 - **Painel no navegador** (`jig painel`): Inbox com o que pede você, cascata de execução de cada PRD, regras, memória, agentes e tokens. Só nesta máquina.
 - **Regras aprendidas:** suas respostas viram regras propostas; só valem com a sua aprovação.
 - **Memória compartilhada:** cada sessão começa sabendo o que importa do projeto, e um handoff tipado leva o trabalho de um harness para o outro.
@@ -40,7 +40,7 @@ Pré-requisitos: Python 3.10+, git, GitHub CLI (`gh auth login`), o Claude Code 
 
 ```bash
 npm install -g opencode-ai
-opencode auth login      # conecte o provedor (ex.: o AI Gateway da Databricks); a chave fica no OpenCode, nunca no Jig
+opencode auth login      # conecte o provedor (ex.: OpenRouter); a chave fica no OpenCode, nunca no Jig
 jig doctor --opencode    # sobe o OpenCode e faz uma chamada mínima em cada modelo não-Claude do projeto
 ```
 
@@ -147,17 +147,17 @@ permissao = "bypassPermissions"   # sessões do Claude Code; as regras do Jig va
 rodadas = 3
 
 # Um bloco por papel: tech_lead, advisor, developer, auditor.
-# provider: anthropic (Claude Code) ou o id do provedor no OpenCode (ex.: databricks).
+# provider: anthropic (Claude Code) ou o id do provedor no OpenCode (ex.: openrouter).
 [modelos.developer]
 provider = "anthropic"
 model = ""                        # vazio = o padrão do Claude Code (o painel mostra o nome real)
-fallback_provider = "databricks"
-fallback_model = "<id do modelo no seu AI Gateway>"
+fallback_provider = "openrouter"
+fallback_model = "<id do modelo no OpenRouter>"
 
 # Modelo de um harness para quando um papel troca para ele e o fallback não é daquele lado.
 [harness.opencode]
-provider = "databricks"
-modelo = "<id do modelo no seu AI Gateway>"
+provider = "openrouter"
+modelo = "<id do modelo no OpenRouter>"
 
 [notificacao]
 desktop = true
