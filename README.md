@@ -167,7 +167,23 @@ persistente = ["pr", "estacionado"]   # ficam na tela até o clique
 
 Os avisos do desktop usam o PowerShell no Windows, o `terminal-notifier` ou `osascript` no macOS e o `notify-send` no Linux. `JIG_NOTIFICAR=0` desliga. `JIG_HOME` muda a pasta `~/.jig`.
 
-Skills do projeto: prefira `.claude/skills/`, que o Claude Code e o OpenCode leem. Os agentes só enxergam as skills do projeto.
+### Skills por papel
+
+Os agentes só enxergam as skills do projeto (`.claude/skills/`, `.opencode/skills/`, `.agents/skills/`); as suas skills
+globais ficam de fora. Prefira `.claude/skills/`, que o Claude Code e o OpenCode leem. Para escolher quais cada papel usa:
+
+```toml
+[skills]
+tech_lead = ["arquitetura"]
+advisor   = []          # nenhuma
+developer = ["*"]       # todas as do projeto
+auditor   = ["revisao"]
+```
+
+Papel fora da seção (ou sem a seção) usa todas as do projeto. No OpenCode, a sessão só recebe permissão para as skills
+do papel. No Claude Code, uma skill fora da lista é recusada na chamada e aparece no log como "recusado"; com `[]`, a
+ferramenta de skills nem aparece. Nos dois, a camada de processo do prompt diz quais o papel pode usar. O `jig doctor`
+avisa quando um nome não existe no projeto, e a tela Agentes mostra as skills de cada papel.
 
 ## Desenvolvimento
 

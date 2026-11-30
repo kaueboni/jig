@@ -8,6 +8,13 @@ const kfmt = n => { n = Number(n) || 0; return n >= 1e6 ? (n / 1e6).toFixed(1).r
 // sub: os provedores que o config usa em cada harness (vem do /api/retrato, ex.: OpenCode · OpenRouter)
 const HAR = {'claude-code': {nome: 'Claude Code', sub: '', cor: 'var(--claude)'}, opencode: {nome: 'OpenCode', sub: '', cor: 'var(--gemini)'}};
 const corDe = h => HAR[h]?.cor || 'var(--wait)';
+// skills do papel: null = todas as do projeto (sem [skills] no config)
+const skillsPill = a => {
+  if (!('skills' in a)) return '';
+  const r = a.skills === null ? 'todas do projeto' : a.skills.length ? a.skills.join(', ') : 'nenhuma';
+  const falta = (a.skills_faltando || []).length ? `<span class="pill" style="color:var(--bad)" title="no config, mas não existe no projeto">não existe: ${esc(a.skills_faltando.join(', '))}</span>` : '';
+  return `<span class="pill">skills: ${esc(r)}</span>${falta}`;
+};
 const grupo = h => `${esc(HAR[h]?.nome || h)}${HAR[h]?.sub ? ` <span>· ${esc(HAR[h].sub)}</span>` : ''}`;
 const viaProvedor = () => {
   const ls = Object.values(HAR).filter(h => h.sub).map(h => `o ${h.nome} usa ${esc(h.sub)}`);
@@ -486,7 +493,7 @@ function vistaAgente(papel) {
     return `<div class="layer"><header><b>${esc(c.nome)}</b><code>${esc(origem)}</code></header>${c.texto ? `<pre>${esc(c.texto)}</pre>` : `<div class="vazio">${c.chave === 'globais' || c.chave === 'projeto' ? 'Vazio (crie o arquivo para preencher).' : 'Nada por enquanto.'}</div>`}</div>`;
   };
   return `<div class="crumbs">Agentes · ${esc(pj)}${S.proj === 'todos' ? ' (escolha o projeto no topo da barra lateral)' : ''}</div><h1 class="dtitle">${esc(papel)}</h1>
-    <div class="meta"><span class="pill"><i style="width:8px;height:8px;border-radius:50%;background:${corDe(a.harness)};display:inline-block"></i>${esc(HAR[a.harness]?.nome || a.harness)}${a.provedor ? ' · ' + esc(a.provedor) : ''}</span><span class="pill">modelo ${esc(a.modelo)}</span>${a.fallback ? `<span class="pill">fallback: ${esc(HAR[a.fallback.harness]?.nome || '')}${a.fallback.provedor ? ' · ' + esc(a.fallback.provedor) : ''} · ${esc(a.fallback.modelo)}</span>` : '<span class="pill">sem fallback</span>'}</div>
+    <div class="meta"><span class="pill"><i style="width:8px;height:8px;border-radius:50%;background:${corDe(a.harness)};display:inline-block"></i>${esc(HAR[a.harness]?.nome || a.harness)}${a.provedor ? ' · ' + esc(a.provedor) : ''}</span><span class="pill">modelo ${esc(a.modelo)}</span>${a.fallback ? `<span class="pill">fallback: ${esc(HAR[a.fallback.harness]?.nome || '')}${a.fallback.provedor ? ' · ' + esc(a.fallback.provedor) : ''} · ${esc(a.fallback.modelo)}</span>` : '<span class="pill">sem fallback</span>'}${skillsPill(a)}</div>
     ${a.camadas.map(camada).join('')}
     <details class="final" data-keep="final-${esc(papel)}" ${S.abertos.has('final-' + papel) ? 'open' : ''}><summary>Ver o prompt final que o ${esc(papel)} recebe</summary><pre>${esc(a.prompt)}</pre></details>
     <p class="ro">O painel só mostra. Para mudar, edite os arquivos indicados (pasta pessoal do projeto: ${esc(dados.pasta_pessoal)}); o modelo e o harness ficam em .jig/config.toml. Os agentes também leem o CLAUDE.md, o AGENTS.md e as skills do repositório.</p>`;

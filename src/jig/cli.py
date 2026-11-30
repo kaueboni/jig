@@ -51,6 +51,8 @@ def doctor(
     for c in checagens:
         typer.echo(f" {_SIMBOLO[c.estado]} {c.nome}: {c.detalhe}")
 
+    _checar_skills()
+
     falhou = any(c.estado == FALHA for c in checagens)
     if quota:
         if falhou:
@@ -61,6 +63,25 @@ def doctor(
         raise typer.Exit(1)
     if falhou:
         raise typer.Exit(1)
+
+
+def _checar_skills() -> None:
+    """No projeto atual: avisa skill do [skills] que não existe e mostra o que cada papel usa."""
+    from jig import config, projeto, skills
+
+    raiz = projeto.raiz_git(Path.cwd()) or Path.cwd()
+    if not (raiz / ".jig" / "config.toml").exists():
+        return
+    cfg = config.carregar(raiz)
+    if not isinstance(cfg.get("skills"), dict):
+        return
+    faltam = skills.desconhecidas(cfg, raiz)
+    for secao, nomes in faltam.items():
+        typer.echo(f" {_SIMBOLO[AVISO]} skills do {secao}: não existe no projeto: {', '.join(nomes)} "
+                   f"(confira o nome em {', '.join(skills.PASTAS)})")
+    if not faltam:
+        resumo = "; ".join(f"{s}: {skills.rotulo(skills.permitidas(cfg, p, raiz))}" for p, s in config.SECOES_PAPEL.items())
+        typer.echo(f" {_SIMBOLO[OK]} skills por papel: {resumo}")
 
 
 def _sondar_opencode() -> bool:

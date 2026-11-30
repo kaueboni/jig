@@ -31,6 +31,7 @@ from typing import Callable
 import anyio
 import httpx
 
+from jig import skills as skillsmod
 from jig.registro import home_jig
 from jig.runtime import erros, opencode_config as occ
 from jig.runtime.base import Feed, Pedido, Resposta, caminho_curto
@@ -38,7 +39,7 @@ from jig.trava import renovar_trava
 
 OPENCODE_MIN_VERSION = (1, 19, 0)
 TENTATIVAS_RETRY_ATE_QUOTA = 3  # o OpenCode tenta de novo sozinho; depois disso é limite da conta
-PASTAS_SKILLS = (".claude/skills", ".opencode/skills", ".agents/skills")
+PASTAS_SKILLS = skillsmod.PASTAS
 
 
 class ErroOpencode(RuntimeError):
@@ -63,29 +64,12 @@ def comando_opencode() -> list[str] | None:
 
 def skills_do_projeto(raiz: Path) -> list[str]:
     """Nomes das skills do projeto: só elas ficam liberadas (as globais do usuário não)."""
-    nomes = []
-    for pasta in PASTAS_SKILLS:
-        base = raiz / pasta
-        if not base.is_dir():
-            continue
-        for item in sorted(base.iterdir()):
-            if item.is_dir() and (item / "SKILL.md").exists():
-                nomes.append(_nome_skill(item / "SKILL.md") or item.name)
-            elif item.suffix == ".md":
-                nomes.append(_nome_skill(item) or item.stem)
-    return sorted(set(nomes))
+    return skillsmod.do_projeto(raiz)
 
 
-def _nome_skill(arquivo: Path) -> str | None:
-    try:
-        texto = arquivo.read_text(encoding="utf-8-sig")
-    except OSError:
-        return None
-    if texto.startswith("---"):
-        for linha in texto.split("---", 2)[1].splitlines():
-            if linha.strip().startswith("name:"):
-                return linha.split(":", 1)[1].strip().strip("'\"") or None
-    return None
+def skills_do_pedido(pedido: Pedido) -> list[str]:
+    """As skills do projeto que este papel pode usar (seção [skills] do config)."""
+    return [n for n in skills_do_projeto(pedido.cwd) if skillsmod.liberada(n, pedido.skills)]
 
 
 def regras_skills(nomes: list[str]) -> list[dict]:
@@ -279,7 +263,7 @@ class HostOpencode:
             if r.status_code == 200:
                 return pedido.resume
         regras = occ.regras_da_sessao(pedido.papel, pedido.pode_escrever, pedido.escrita_so_em, pedido.escrita_proibida)
-        regras += regras_skills(skills_do_projeto(pedido.cwd))
+        regras += regras_skills(skills_do_pedido(pedido))
         r = await self._cliente.post(
             "/session", params={"directory": directory},
             json={"title": f"Jig {pedido.prd} · {pedido.papel}", "permission": regras},

@@ -95,6 +95,8 @@ def carregar(raiz: Path) -> dict:
     final["modelos"] = _modelos(dados)
     harness = dados.get("harness") if isinstance(dados.get("harness"), dict) else {}
     final["harness"] = {nome: {**padrao, **(harness.get(nome) or {})} for nome, padrao in PADRAO["harness"].items()}
+    if isinstance(dados.get("skills"), dict):  # skills por papel (jig.skills); sem a seção, todas as do projeto
+        final["skills"] = dados["skills"]
     return final
 
 

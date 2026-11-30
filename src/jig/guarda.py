@@ -108,7 +108,8 @@ def avaliar(
     return None
 
 
-def hook(raiz: Path, pode_escrever: bool = True, escrita_so_em: str | None = None, ao_bloquear=None, escrita_proibida=()):
+def hook(raiz: Path, pode_escrever: bool = True, escrita_so_em: str | None = None, ao_bloquear=None, escrita_proibida=(),
+         skills: list[str] | None = None):
     """Monta o callback PreToolUse para o Agent SDK."""
 
     async def _callback(entrada, tool_use_id, contexto):
@@ -116,7 +117,7 @@ def hook(raiz: Path, pode_escrever: bool = True, escrita_so_em: str | None = Non
             return {}
         motivo = avaliar(
             entrada.get("tool_name", ""), entrada.get("tool_input") or {}, raiz, pode_escrever, escrita_so_em, escrita_proibida
-        )
+        ) or avaliar_skill(entrada.get("tool_name", ""), entrada.get("tool_input") or {}, skills)
         if motivo is None:
             return {}
         if ao_bloquear:
@@ -130,6 +131,16 @@ def hook(raiz: Path, pode_escrever: bool = True, escrita_so_em: str | None = Non
         }
 
     return _callback
+
+
+def avaliar_skill(ferramenta: str, entrada: dict, skills: list[str] | None) -> str | None:
+    """Recusa uma skill que o config não libera para o papel (seção [skills])."""
+    if ferramenta != "Skill" or skills is None:
+        return None
+    nome = str(entrada.get("skill") or entrada.get("command") or "").strip().lstrip("/")
+    if nome in skills:
+        return None
+    return f"a skill {nome or '?'} não está liberada para este papel (seção [skills] do config)"
 
 
 def regras_para_plugin() -> list[dict]:

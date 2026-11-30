@@ -15,6 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Awaitable, Callable
 
+from jig import skills as skillsmod
 from jig import camadas, config, gitops, handoff as handoffmod, hitl, memoria, notificacao, prd as prdmod, regras as regrasmod, troca
 from jig.config import modelo_do_papel, SECOES_PAPEL
 from jig.estado import EstadoCorrompido, EstadoPrd
@@ -352,13 +353,14 @@ class Turno:
             sid = novo_id_sessao()
             h = handoffmod.aberto(self.raiz, prd_id, papel)
             mem = self._memoria(papel, prd_id, tarefa, h)
-            _, texto = camadas.montar(papel, self.raiz, prompt, regras, mem.texto)
+            liberadas = skillsmod.permitidas(self.cfg, papel, self.raiz)
+            _, texto = camadas.montar(papel, self.raiz, prompt, regras, mem.texto, liberadas)
             pedido = Pedido(
                 papel, texto, wt, prd_id,
                 resume=resume,
                 provider=provider, modelo=modelo or None,
                 permissao=self.cfg["execucao"].get("permissao", "bypassPermissions"),
-                projeto=self.projeto, sessao=sid,
+                projeto=self.projeto, sessao=sid, skills=liberadas,
                 observar=lambda d, sid=sid: memoria.checkpoint(
                     self.raiz, prd_id, {"tipo": "ferramenta", "sessao": sid, "papel": papel, "tarefa": tarefa, **d}),
                 **kw,

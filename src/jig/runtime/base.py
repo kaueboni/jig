@@ -72,6 +72,7 @@ class Pedido:
     projeto: str = ""  # nome do projeto, para os eventos
     sessao: str = ""  # id da sessão no Jig (não o do harness), para os eventos
     observar: Callable[[dict], None] | None = None  # recebe cada uso de ferramenta (checkpoints da memória)
+    skills: list[str] | None = None  # skills que o papel pode usar; None = todas as do projeto
 
     @property
     def harness(self) -> str:

@@ -19,6 +19,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from jig import skills as skillsmod
 from jig import caminhos, camadas, config, handoff, memoria, prd as prdmod, regras as regrasmod, troca
 from jig.estado import EstadoCorrompido, EstadoPrd
 from jig.eventos import LeitorLog
@@ -210,7 +211,7 @@ def provedores(cfg: dict) -> dict[str, set[str]]:
     return usados
 
 
-def equipe(cfg: dict, projeto: str, vistos: dict) -> dict[str, dict]:
+def equipe(cfg: dict, projeto: str, vistos: dict, raiz: Path | None = None) -> dict[str, dict]:
     saida = {}
     for papel in PAPEIS:
         m = config.modelo_do_papel(cfg, papel)
@@ -220,6 +221,10 @@ def equipe(cfg: dict, projeto: str, vistos: dict) -> dict[str, dict]:
             hf = harness_de(m.fallback_provider)
             fb = {"harness": hf, "provider": m.fallback_provider, "provedor": nome_provedor(m.fallback_provider), "modelo": _nome_modelo(m.fallback_model, hf, projeto, papel, vistos)}
         saida[papel] = {"harness": h, "provider": m.provider, "provedor": nome_provedor(m.provider), "modelo": _nome_modelo(m.model, h, projeto, papel, vistos), "fallback": fb}
+        if raiz is not None:  # skills: None = todas as do projeto; faltando = nomes do config que não existem
+            secao = config.SECOES_PAPEL.get(papel, papel)
+            saida[papel].update(skills=skillsmod.permitidas(cfg, papel, raiz),
+                                skills_faltando=skillsmod.desconhecidas(cfg, raiz).get(secao, []))
     return saida
 
 
@@ -282,7 +287,7 @@ def retrato() -> dict:
         except Exception as e:  # config quebrado não derruba o painel
             projetos.append({**base, "ok": False, "erro": f"config.toml inválido: {e}", "equipe": {}})
             continue
-        base["equipe"] = equipe(cfg, nome, vistos)
+        base["equipe"] = equipe(cfg, nome, vistos, raiz)
         for h, ps in provedores(cfg).items():
             usados.setdefault(h, set()).update(ps)
         backlog = raiz / ".jig" / "backlog"
@@ -406,11 +411,12 @@ def agentes(projeto: str | None) -> dict:
     nome, raiz = _projeto(projeto)
     cfg = config.carregar(raiz)
     vistos = modelos_vistos(eventos())
-    eq = equipe(cfg, nome, vistos)
+    eq = equipe(cfg, nome, vistos, raiz)
     papeis = {}
     for papel in PAPEIS:
         mem = memoria.resumo(raiz, papel)
-        lista, final = camadas.montar(papel, raiz, camadas.MARCADOR_TAREFA, regrasmod.para_prompt(raiz, papel), mem.texto)
+        lista, final = camadas.montar(papel, raiz, camadas.MARCADOR_TAREFA, regrasmod.para_prompt(raiz, papel), mem.texto,
+                                      skillsmod.permitidas(cfg, papel, raiz))
         papeis[papel] = {**eq[papel], "camadas": [c.como_dict() for c in lista], "prompt": final,
                          "memoria_tokens": mem.tokens, "regras": len(regrasmod.ativas_para(raiz, papel))}
     return {"projeto": nome, "pasta_pessoal": str(caminhos.pasta_projeto(raiz)), "papeis": papeis}

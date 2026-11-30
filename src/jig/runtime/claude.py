@@ -78,14 +78,16 @@ async def _uma_vez(pedido: Pedido, registro: Callable, quota: Quota, detalhe: bo
             "PreToolUse": [
                 HookMatcher(
                     matcher=None,
-                    hooks=[hook(pedido.cwd, pedido.pode_escrever, pedido.escrita_so_em, ao_bloquear, pedido.escrita_proibida)],
+                    hooks=[hook(pedido.cwd, pedido.pode_escrever, pedido.escrita_so_em, ao_bloquear, pedido.escrita_proibida, pedido.skills)],
                     on_failure="block",
                 )
             ]
         },
     )
     if pedido.ferramentas is not None:
-        opcoes.tools = pedido.ferramentas
+        opcoes.tools = [f for f in pedido.ferramentas if f != "Skill" or pedido.skills != []]
+    if pedido.skills == []:  # nenhuma skill para o papel: a ferramenta nem aparece
+        opcoes.disallowed_tools = ["Skill"]
     if pedido.modelo:
         opcoes.model = pedido.modelo
     if pedido.max_turnos:

@@ -2,29 +2,6 @@
 
 O que já foi conversado e ficou para depois. Cada item diz o que é, por que importa e como pensamos em fazer.
 
-## Skills por papel no config
-
-Hoje todo agente enxerga todas as skills do projeto: no Claude Code, por `setting_sources=["project"]`; no OpenCode, por
-permissão que libera as skills de `.claude/skills`, `.opencode/skills` e `.agents/skills`. Queremos escolher, no
-`config.toml`, quais skills cada papel pode usar, para economizar contexto e manter cada agente no seu papel.
-
-```toml
-[skills]
-tech_lead = ["arquitetura", "quebrar-tarefas"]
-advisor   = []                 # nenhuma
-developer = ["*"]              # todas as do projeto
-auditor   = ["revisao-seguranca"]
-```
-
-- Sem a seção, ou sem o papel nela, continua como hoje (todas as do projeto).
-- OpenCode: filtra as regras de permissão `skill` da sessão por papel (restrição forte).
-- Claude Code: o Agent SDK não tem lista de skills permitidas; bloquear no hook `PreToolUse` que já guarda as sessões
-  (a skill fora da lista é recusada e aparece como "recusado" no log). O agente ainda vê a descrição de todas; a camada
-  de processo do prompt passa a dizer quais ele pode usar. Esconder de verdade exigiria uma `.claude/` montada por
-  sessão: mais frágil, só se o bloqueio não bastar.
-- `jig doctor` avisa nome de skill que não existe no projeto.
-- Painel: a tela de Agentes mostra as skills de cada papel.
-
 ## Raciocínio bruto dos agentes, recolhido
 
 A fala dos agentes e o motivo das reprovações já aparecem no painel. Falta o raciocínio bruto: o pensamento estendido do
@@ -44,6 +21,16 @@ provedor no evento `sessao_fim` e mostrar `harness · provedor · modelo` em cad
 
 Os rótulos do painel mostram ⌘K e ⌘↵ em qualquer sistema. O atalho já funciona com Ctrl no Windows e no Linux, mas o
 rótulo confunde. Mostrar "Ctrl K" e "Ctrl ↵" fora do Mac.
+
+## Ajuda mostrando `jig`
+
+Rodando pelo `jig.cmd` (Windows com `.exe` bloqueado), a ajuda diz `Usage: python -m jig`. Fixar o nome do programa
+em `jig`.
+
+## `jig instalar-atalhos`
+
+No Windows com `.exe` bloqueado, o próprio Jig cria o `jig.cmd` (PowerShell/cmd) e o `jig` (Git Bash) que chamam
+`python -m jig`, e apaga o `jig.exe`. Hoje é manual (passo a passo fora do repositório).
 
 ## `jig mcp`
 

@@ -17,6 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from jig import skills as skillsmod
 from jig import caminhos
 
 MARCADOR_TAREFA = "<inserida pelo Jig em cada sessão: PRD, spec, plano, tarefa da vez e retorno>"
@@ -101,14 +102,15 @@ def _ler(caminho: Path) -> str:
         return ""
 
 
-def camadas(papel: str, raiz: Path, tarefa: str, regras: list[dict] | None = None, memoria: str = "") -> list[Camada]:
+def camadas(papel: str, raiz: Path, tarefa: str, regras: list[dict] | None = None, memoria: str = "",
+            skills: list[str] | None = None) -> list[Camada]:
     glob, proj = caminhos.instrucoes_globais(papel), caminhos.instrucoes_projeto(raiz, papel)
     regras = regras or []
     texto_regras = ""
     if regras:
         texto_regras = "\n".join(f"- [{r['id']}] {r['texto']}" for r in regras) + f"\n\n{CITAR_REGRAS}"
     return [
-        Camada("processo", NOMES["processo"], texto_processo(papel)),
+        Camada("processo", NOMES["processo"], "\n".join(x for x in (texto_processo(papel), skillsmod.para_prompt(skills)) if x)),
         Camada("globais", NOMES["globais"], _ler(glob), str(glob), glob.exists()),
         Camada("projeto", NOMES["projeto"], _ler(proj), str(proj), proj.exists()),
         Camada("regras", NOMES["regras"], texto_regras, presente=bool(regras)),
@@ -126,6 +128,7 @@ def juntar(papel: str, lista: list[Camada]) -> str:
     return "\n\n".join(partes) + "\n"
 
 
-def montar(papel: str, raiz: Path, tarefa: str, regras: list[dict] | None = None, memoria: str = "") -> tuple[list[Camada], str]:
-    lista = camadas(papel, raiz, tarefa, regras, memoria)
+def montar(papel: str, raiz: Path, tarefa: str, regras: list[dict] | None = None, memoria: str = "",
+           skills: list[str] | None = None) -> tuple[list[Camada], str]:
+    lista = camadas(papel, raiz, tarefa, regras, memoria, skills)
     return lista, juntar(papel, lista)

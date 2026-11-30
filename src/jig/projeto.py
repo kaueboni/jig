@@ -274,6 +274,15 @@ def _modelos_toml() -> str:
             f"fallback_provider = {_toml_str(fp)}\n"
             f"fallback_model = {_toml_str(fm)}\n"
         )
+    blocos.append(
+        "# Skills que cada papel pode usar (das pastas .claude/skills, .opencode/skills e .agents/skills).\n"
+        '# Papel fora desta seção usa todas as do projeto; [] = nenhuma; ["*"] = todas.\n'
+        "# [skills]\n"
+        '# tech_lead = ["arquitetura"]\n'
+        "# advisor = []\n"
+        '# developer = ["*"]\n'
+        '# auditor = ["revisao"]\n'
+    )
     return "\n".join(blocos)
 
 
