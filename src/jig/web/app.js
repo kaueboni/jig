@@ -71,6 +71,7 @@ const S = {
   rasc: {}, parAberto: new Set(), abertos: new Set(), lidos: new Set(), logs: {}, regras: null, memoria: {}, agentes: {}, tokens: null,
   ev: {arquivo: null, desde: 0, pronto: false}, ultimo: {rows: '', detail: '', navs: ''}
 };
+try { S.soFala = localStorage.getItem('jig.soFala') === '1'; } catch (e) { S.soFala = false; }
 const prd = key => S.data?.prds.find(p => p.key === key);
 const visivel = p => S.proj === 'todos' || p.proj === S.proj;
 const projetos = () => S.data?.projetos || [];
@@ -107,7 +108,7 @@ async function carregarEventos() {
   const q = S.ev.arquivo ? `?arquivo=${encodeURIComponent(S.ev.arquivo)}&desde=${S.ev.desde}` : '?desde=0';
   const d = await api('/api/eventos' + q);
   const novos = d.eventos || [];
-  for (const e of novos) if (e.sessao && S.logs[e.sessao]) S.logs[e.sessao].push({hora: e.hora, texto: e.texto || '', tipo: e.tipo || '', ok: e.ok});
+  for (const e of novos) if (e.sessao && S.logs[e.sessao]) S.logs[e.sessao].push({hora: e.hora, texto: e.texto || '', tipo: e.tipo || '', ok: e.ok, papel: e.papel || '', resultado: e.resultado || '', motivo: e.motivo || ''});
   if (S.ev.pronto) for (const e of novos) avisarEvento(e);  // a primeira leitura é histórico: não avisa
   S.ev.pronto = true;
   if (d.hoje && d.arquivo !== d.hoje) { S.ev.arquivo = d.hoje; S.ev.desde = 0; } else { S.ev.arquivo = d.arquivo; S.ev.desde = d.desde; }
@@ -394,7 +395,7 @@ function cascata(p) {
       const f = fimDe(s), w = Math.max(pos(f) - pos(s._ini), .6), cls = s.res;
       const lbl = s.res === 'espera' ? `esperando você · ${dur(f - s._ini)}` : `${dur(f - s._ini)}${s.tokens && s._fim !== null ? ' · ' + kfmt(s.tokens) : ''}${s.res === 'falhou' ? ' · falhou' : s.res === 'erro' ? ' · erro do harness' : ''}`;
       const ladoDir = pos(s._ini) + w < 72, dentro = !ladoDir && (s.res === 'espera' || w > 30);
-      return `<button class="span ${S.selSpan === s.id ? 'sel' : ''}" data-span="${esc(s.id)}" role="listitem"><span class="lb"><b>${esc(s.nome)}${s.sub ? ` <small style="font-weight:500;color:var(--mute)">${esc(s.sub)}</small>` : ''}</b><small>${esc(s.papel)}${s.harness !== 'espera' ? ' · ' + esc(HAR[s.harness]?.nome || s.harness) : ''}</small></span>
+      return `<button class="span ${S.selSpan === s.id ? 'sel' : ''}" data-span="${esc(s.id)}" role="listitem"${s.motivo ? ` title="${esc('Motivo: ' + s.motivo)}"` : ''}><span class="lb"><b>${esc(s.nome)}${s.sub ? ` <small style="font-weight:500;color:var(--mute)">${esc(s.sub)}</small>` : ''}</b><small>${esc(s.papel)}${s.harness !== 'espera' ? ' · ' + esc(HAR[s.harness]?.nome || s.harness) : ''}</small></span>
         <span class="tr"><i class="bar ${cls}" style="--c:${corDe(s.harness)};left:${pos(s._ini)}%;width:${w}%"></i><span class="bl ${dentro ? 'in' : ''}" style="${ladoDir ? `left:calc(${pos(s._ini) + w}% + 6px)` : dentro ? `left:calc(${pos(s._ini)}% + 8px)` : `right:calc(${100 - pos(s._ini)}% + 6px)`}">${lbl}</span></span></button>`;
     }).join('')}</div>
     <div class="legend"><span><i style="background:var(--claude)"></i>Claude Code</span><span><i style="background:var(--gemini)"></i>OpenCode</span><span><i style="background:var(--wait)"></i>esperando você</span><span><i style="box-shadow:inset 0 0 0 1.5px var(--bad)"></i>rodada que falhou ou erro do harness</span></div>`;
@@ -404,12 +405,25 @@ function classeLog(l) {
   if (/aprovad|verificações ok/i.test(l.texto)) return 'k';
   return '';
 }
+// uma linha do log: a fala do agente em destaque, os comandos compactos, o veredito com o motivo
+function linhaLog(l, s) {
+  const hora = `<time>${l.hora ? relogio(tmin(l.hora)) : ''}</time>`;
+  if (l.tipo === 'fala') return `<div class="fala" style="--c:${corDe(s.harness)}">${hora}<p>${esc(l.texto)}</p></div>`;
+  if (l.tipo === 'veredito') {
+    const ok = l.resultado === 'aprovado', quem = l.papel && l.papel !== s.papel ? `${esc(l.papel)}: ` : '';
+    return `<div class="ver ${ok ? 'k' : 'f'}">${hora}<p><b>${quem}${esc(l.resultado || 'veredito')}</b>${l.motivo ? ` · ${esc(l.motivo)}` : ''}</p></div>`;
+  }
+  if (S.soFala && classeLog(l) !== 'f') return '';  // só a fala: fica a fala, os vereditos e o que falhou
+  return `<div class="cmd">${hora}<span class="${classeLog(l)}">${esc(l.texto)}</span></div>`;
+}
 function logDoSpan(p) {
   const s = p.spans.find(x => x.id === S.selSpan); if (!s) return '';
   const cab = `<h3><span>Sessão: ${esc(s.nome)}${s.sub ? ' · ' + esc(s.sub) : ''} (${esc(s.papel)}${s.modelo ? ' · ' + esc(HAR[s.harness]?.nome || '') + ' · ' + esc(s.modelo) : ''})</span><span>${s._fim === null && s.res === 'rodando' ? 'ao vivo' : ''}</span></h3>`;
   if (s.res === 'espera') return cab + `<div class="log"><div><time>${relogio(s._ini)}</time><span>${esc(s.texto || 'esperando você')}</span></div></div>`;
   const linhas = S.logs[s.id];
-  return cab + `<div class="log">${linhas === undefined || (linhas.length === 0 && s._fim !== null) ? '<div><time></time><span>carregando…</span></div>' : linhas.length ? linhas.map(l => `<div><time>${l.hora ? relogio(tmin(l.hora)) : ''}</time><span class="${classeLog(l)}">${esc(l.texto)}</span></div>`).join('') : '<div><time></time><span>começando…</span></div>'}</div>`;
+  const motivo = s.motivo && s.res === 'falhou' ? `<div class="motivo"><b>Por que falhou</b>${esc(s.motivo)}</div>` : '';
+  const filtro = `<button class="btn mini" data-sofala>${S.soFala ? 'Mostrar comandos' : 'Só a fala'}</button>`;
+  return cab.replace('</span></h3>', `</span> ${filtro}</h3>`) + motivo + `<div class="log">${linhas === undefined || (linhas.length === 0 && s._fim !== null) ? '<div><time></time><span>carregando…</span></div>' : linhas.length ? linhas.map(l => linhaLog(l, s)).join('') : '<div><time></time><span>começando…</span></div>'}</div>`;
 }
 function blocoHarness(p) {
   if (!['rodando', 'espera', 'fila'].includes(p.status)) return '';
@@ -573,6 +587,7 @@ document.addEventListener('click', e => {
   const mv = t.closest('[data-mover]'); if (mv) { e.stopPropagation(); return mover(mv.dataset.mover, +mv.dataset.dir); }
   const row = t.closest('.row'); if (row) { S.sel = row.dataset.k; S.selSpan = null; S.erro = ''; S.aberto = true; return render('forcar'); }
   const spn = t.closest('[data-span]'); if (spn) { S.selSpan = spn.dataset.span; return render('forcar'); }
+  if (t.closest('[data-sofala]')) { S.soFala = !S.soFala; try { localStorage.setItem('jig.soFala', S.soFala ? '1' : ''); } catch (e) {} return render('forcar'); }
   const ac = t.closest('[data-acao]'); if (ac) { const a = ac.dataset.acao; if (a === 'rodar') rodar(); if (a === 'parar') parar(); if (a === 'voltar') { S.aberto = false; render(true); } return; }
   const fi = t.closest('[data-fila]'); if (fi) return porNaFila(prd(fi.dataset.fila));
   const tr = t.closest('[data-trocar]'); if (tr) return trocarHarness(prd(tr.dataset.trocar));

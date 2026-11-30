@@ -47,7 +47,8 @@ PROCESSO: dict[str, list[str]] = {
     ],
     "advisor": [
         "Você decide em nome do dono do projeto e só lê: não edita arquivos nem roda comandos (o que mexer é desfeito).",
-        "Numa revisão, termine com uma linha exatamente assim: VEREDITO: APROVADO ou VEREDITO: REPROVADO.",
+        "Numa revisão, termine com duas linhas: MOTIVO: o motivo principal, em uma frase; e depois, "
+        "exatamente assim: VEREDITO: APROVADO ou VEREDITO: REPROVADO.",
         'Se algo só o dono do projeto pode decidir (mudança irreversível, dependência nova, algo fora do PRD), comece a resposta com "BLOQUEIO:" e explique.',
         PERGUNTA_SUGESTAO,
     ],
@@ -62,7 +63,8 @@ PROCESSO: dict[str, list[str]] = {
         "Confira: a tarefa foi feita por inteiro e só ela; há teste que prova o comportamento; nada fora do escopo; "
         'nada que viole os "Limites do advisor" do PRD (por exemplo, dependência nova); código legível e coerente com o resto do projeto.',
         "Se reprovar, liste só os itens críticos ou importantes, cada um com a correção esperada.",
-        "Termine com uma linha exatamente assim: VEREDITO: APROVADO ou VEREDITO: REPROVADO",
+        "Termine com duas linhas: MOTIVO: o motivo principal, em uma frase (se aprovar, o que convenceu); "
+        "e depois, exatamente assim: VEREDITO: APROVADO ou VEREDITO: REPROVADO",
     ],
 }
 

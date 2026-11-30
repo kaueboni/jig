@@ -396,8 +396,8 @@ class HostOpencode:
                     if recusado:
                         resposta.bloqueios.append(linha.split("recusado: ", 1)[1])
                     feed.ferramenta(linha, str(part.get("tool") or "?"), alvo_ferramenta(part, pedido.cwd), ok=not recusado)
-            elif part.get("type") == "text" and self.detalhe and (part.get("time") or {}).get("end"):
-                feed(str(part.get("text", "")).strip()[:400])
+            elif part.get("type") == "text" and (part.get("time") or {}).get("end"):
+                feed.fala(str(part.get("text", "")), mostrar=self.detalhe)
         elif tipo == "permission.asked" and props.get("sessionID") == session_id:
             # Nenhuma regra é "ask"; se aparecer uma pergunta, é configuração errada: recusa e registra.
             try:

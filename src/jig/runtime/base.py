@@ -122,6 +122,9 @@ def caminho_curto(caminho: str, cwd: Path) -> str:
     return texto
 
 
+FALA_MAX = 700  # caracteres de cada fala guardados no log
+
+
 class Feed:
     """Mostra cada ação na hora e junta repetições seguidas numa linha "↳ mais N vezes"."""
 
@@ -152,6 +155,17 @@ class Feed:
             except Exception:  # a memória nunca derruba uma sessão
                 pass
         self(texto, tipo="ferramenta", ferramenta=ferramenta, alvo=alvo, ok=ok)
+
+    def fala(self, texto: str, mostrar: bool = False) -> None:
+        """O que o agente escreve entre as ações (o raciocínio em voz alta). Vai sempre para o log,
+        para o painel; no terminal, só com --detalhe."""
+        texto = (texto or "").strip()
+        if not texto:
+            return
+        if len(texto) > FALA_MAX:
+            texto = texto[:FALA_MAX].rstrip() + "…"
+        self.fechar()
+        self.registro(texto, prd=self.prd, papel=self.papel, **self.base, tipo="fala", quieto=not mostrar)
 
     def fechar(self) -> None:
         if self.repeticoes:

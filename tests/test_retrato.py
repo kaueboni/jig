@@ -151,3 +151,18 @@ def test_provedores_vem_do_config_e_nao_de_nome_fixo(projeto):
     eq = dados["projetos"][0]["equipe"]["developer"]
     assert eq["provedor"] == retrato.nome_provedor(eq["provider"])
     assert retrato.nome_provedor("meu-gateway") == "meu-gateway"
+
+
+def test_sessao_reprovada_leva_o_motivo_e_os_logs_trazem_a_fala(projeto):
+    from jig import eventos
+    reg = eventos.Registro(mostrar=None)
+    base = {"projeto": retrato.retrato()["projetos"][0]["nome"], "prd": "PRD-001"}
+    reg("sessão", papel="developer", tipo="sessao_inicio", sessao="sx", harness="opencode", tarefa="T1", **base)
+    reg("Vou começar pelo teste.", papel="developer", tipo="fala", sessao="sx", quieto=True, **base)
+    reg("veredito: reprovado (T1): sem teste", papel="auditor", tipo="veredito", resultado="reprovado",
+        motivo="sem teste", sessao="sx", **base)
+    span = next(s for spans in retrato.sessoes(retrato.eventos()).values() for s in spans if s["id"] == "sx")
+    assert span["res"] == "falhou" and span["motivo"] == "sem teste"
+    logs = [l for l in retrato.logs_da_sessao("sx") if l["tipo"] != "sessao_inicio"]
+    assert [l["tipo"] for l in logs] == ["fala", "veredito"]
+    assert logs[1]["papel"] == "auditor" and logs[1]["motivo"] == "sem teste"

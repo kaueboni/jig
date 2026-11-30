@@ -117,6 +117,8 @@ def sessoes(evs: list[dict]) -> dict[tuple[str, str], list[dict]]:
             falhou = (tipo == "verificacao" and e.get("ok") is False) or (tipo == "veredito" and e.get("resultado") in ("reprovado", "bloqueio"))
             if falhou and spans[sid]["res"] in ("ok", "rodando"):
                 spans[sid]["res"] = "falhou"
+            if falhou:
+                spans[sid]["motivo"] = e.get("motivo") or (e.get("texto") if tipo == "verificacao" else "") or spans[sid].get("motivo", "")
         elif tipo == "estacionado":
             pend = e.get("pendencia") or {}
             s = {"id": f"espera-{chave[1]}-{e.get('hora')}", "nome": "você", "sub": "decisão", "papel": "você", "harness": "espera",
@@ -134,7 +136,8 @@ def sessoes(evs: list[dict]) -> dict[tuple[str, str], list[dict]]:
 
 def logs_da_sessao(sid: str, dias: int = DIAS) -> list[dict]:
     """As linhas do log de uma sessão (para o painel), na ordem."""
-    return [{"hora": e.get("hora"), "texto": e.get("texto", ""), "tipo": e.get("tipo") or "", "ok": e.get("ok")}
+    return [{"hora": e.get("hora"), "texto": e.get("texto", ""), "tipo": e.get("tipo") or "", "ok": e.get("ok"),
+             "papel": e.get("papel") or "", "resultado": e.get("resultado") or "", "motivo": e.get("motivo") or ""}
             for e in eventos(dias) if e.get("sessao") == sid]
 
 

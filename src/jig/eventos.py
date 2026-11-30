@@ -32,10 +32,11 @@ class Registro:
         self.arquivo.parent.mkdir(parents=True, exist_ok=True)
 
     def __call__(self, texto: str, prd: str = "", papel: str = "", **dados) -> dict:
+        quieto = dados.pop("quieto", False)  # só no arquivo (ex.: a fala dos agentes sem --detalhe)
         ev = {"hora": datetime.now().isoformat(timespec="seconds"), "prd": prd, "papel": papel, "texto": texto, **dados}
         with self.arquivo.open("a", encoding="utf-8") as f:
             f.write(json.dumps(ev, ensure_ascii=False) + "\n")
-        if self.mostrar:
+        if self.mostrar and not quieto:
             self.mostrar(formatar(ev))
         return ev
 

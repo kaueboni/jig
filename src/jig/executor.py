@@ -60,6 +60,25 @@ def tarefas(plano: str) -> list[tuple[str, str, bool]]:
     return [(m.group(2).upper(), m.group(3), m.group(1).lower() == "x") for m in TAREFA.finditer(plano)]
 
 
+MOTIVO = re.compile(r"^[\s>*_-]*(?:MOTIVO|BLOQUEIO)\**\s*:\s*\**\s*(.+)$", re.IGNORECASE | re.MULTILINE)
+MOTIVO_MAX = 300
+
+
+def motivo(texto: str) -> str:
+    """Por que o auditor ou o advisor decidiu assim, em uma frase: a linha MOTIVO: (ou BLOQUEIO:);
+    sem ela, o último parágrafo antes do VEREDITO, sem marcação de lista."""
+    texto = texto or ""
+    achados = MOTIVO.findall(texto)
+    if achados:
+        frase = achados[-1]
+    else:
+        antes = VEREDITO.split(texto)[0] if VEREDITO.search(texto) else texto
+        paragrafos = [p for p in re.split(r"\n\s*\n", antes) if p.strip() and not p.strip().upper().startswith(("RESUMO", "FEITO", "PROXIMO"))]
+        frase = paragrafos[-1] if paragrafos else ""
+    frase = " ".join(re.sub(r"^[\s>*#_-]+|\*\*", "", linha).strip() for linha in frase.splitlines()).strip()
+    return frase if len(frase) <= MOTIVO_MAX else frase[:MOTIVO_MAX].rstrip() + "…"
+
+
 def veredito(texto: str) -> bool:
     achados = VEREDITO.findall(texto or "")
     return bool(achados) and achados[-1].upper() == "APROVADO"
@@ -477,9 +496,11 @@ class Turno:
         """Evento `veredito`. `sessao` é a sessão julgada (a do developer, no caso do auditor);
         sem ela, a própria sessão do papel. O painel marca essa sessão como "falhou" se reprovada."""
         resultado = "bloqueio" if aprovado is None else ("aprovado" if aprovado else "reprovado")
+        porque = motivo(r.texto)
         self.registro(
-            f"veredito: {resultado}" + (f" ({tarefa})" if tarefa else ""), prd=prd_id, papel=papel, tipo="veredito",
-            resultado=resultado, tarefa=tarefa, rodada=rodada, sessao=sessao or r.sessao, sessao_papel=r.sessao,
+            f"veredito: {resultado}" + (f" ({tarefa})" if tarefa else "") + (f": {porque}" if porque else ""),
+            prd=prd_id, papel=papel, tipo="veredito", resultado=resultado, tarefa=tarefa, rodada=rodada,
+            sessao=sessao or r.sessao, sessao_papel=r.sessao, motivo=porque,
         )
 
     def _so_leitura(self, wt: Path, retrato: dict, papel: str, prd_id: str, permitido: str | None = None) -> None:
@@ -781,7 +802,7 @@ class Turno:
                 self._resolveu(estado, tid, p.id)
                 estado.salvar(self.raiz, p.id)
                 return
-            self._falhou(estado, wt, docs, tid, rodada, "auditor: " + hitl.primeira_frase(aud.texto, 200), p.id, dev.sessao)
+            self._falhou(estado, wt, docs, tid, rodada, "auditor: " + (motivo(aud.texto) or hitl.primeira_frase(aud.texto, 200)), p.id, dev.sessao)
             self.registro(f"{tid} reprovada (rodada {rodada})", prd=p.id, papel="auditor")
             retorno = aud.texto
             historico.append(f"Rodada {rodada}: auditor reprovou.\n{aud.texto[-2000:]}")

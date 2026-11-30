@@ -116,8 +116,7 @@ async def _uma_vez(pedido: Pedido, registro: Callable, quota: Quota, detalhe: bo
                     feed.ferramenta(_resumo_ferramenta(bloco.name, bloco.input, pedido.cwd), bloco.name, _alvo(bloco.name, bloco.input, pedido.cwd))
                 elif isinstance(bloco, TextBlock) and bloco.text.strip():
                     textos.append(bloco.text)
-                    if detalhe:
-                        feed(bloco.text.strip()[:400])
+                    feed.fala(bloco.text, mostrar=detalhe)
         elif isinstance(msg, ResultMessage):
             resposta.session_id = msg.session_id or resposta.session_id
             total, entrada, cache, saida = tokens_do_uso(msg.usage)

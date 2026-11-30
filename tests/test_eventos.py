@@ -105,3 +105,31 @@ def test_alvo_das_ferramentas(tmp_path):
 def test_harness_pelo_provedor():
     assert harness_de("anthropic") == "claude-code"
     assert harness_de("google") == "opencode" and harness_de("databricks") == "opencode"
+
+
+def test_reprovacao_registra_o_motivo_na_sessao_julgada(projeto):
+    _, eventos = _rodar_eventos(Roteiro(auditor=[
+        "Achados:\n- o teste não cobre parcelas\nMOTIVO: falta teste para a soma das parcelas\nVEREDITO: REPROVADO",
+        "VEREDITO: APROVADO"]))
+    vered = [e for e in _tipo(eventos, "veredito") if e["papel"] == "auditor"]
+    assert vered[0]["motivo"] == "falta teste para a soma das parcelas"
+    assert "falta teste para a soma das parcelas" in vered[0]["texto"]
+
+
+def test_motivo_sem_a_linha_usa_o_trecho_antes_do_veredito():
+    assert executor.motivo("Olhei tudo.\n\n- **Faltou** tratar o estorno\n- e o chargeback\nVEREDITO: REPROVADO") == \
+        "Faltou tratar o estorno e o chargeback"
+    assert executor.motivo("BLOQUEIO: precisa de dependência nova") == "precisa de dependência nova"
+    assert executor.motivo("") == ""
+    assert len(executor.motivo("MOTIVO: " + "x" * 500)) <= executor.MOTIVO_MAX + 1
+
+
+def test_fala_vai_para_o_log_e_so_aparece_no_terminal_com_detalhe():
+    eventos = []
+    feed = Feed(lambda t, **d: eventos.append({"texto": t, **d}), "PRD-001", "developer", "loja", "s1")
+    feed.fala("  Vou ler o parser antes de mexer.  ")
+    feed.fala("")
+    feed.fala("y" * 5000, mostrar=True)
+    assert [e["tipo"] for e in eventos] == ["fala", "fala"]
+    assert eventos[0]["texto"] == "Vou ler o parser antes de mexer." and eventos[0]["quieto"] is True
+    assert eventos[1]["quieto"] is False and eventos[1]["texto"].endswith("…") and len(eventos[1]["texto"]) <= 701
