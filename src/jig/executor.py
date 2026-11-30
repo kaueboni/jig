@@ -427,8 +427,11 @@ class Turno:
     def _guardar_resumo(self, papel, r: Resposta, estado: EstadoPrd, prd_id: str, tarefa: str, rodada, harness: str) -> None:
         if papel not in ("developer", "tech-lead"):
             return
-        res = memoria.extrair_resumo(r.texto)
+        res = memoria.extrair_resumo(r.texto) or memoria.extrair_resumo(r.texto_sessao)
         if not res:
+            if not r.erro:  # sessão que terminou normalmente, mas sem o bloco: fica visível no log
+                self.registro("terminou sem o bloco RESUMO (a memória não guardou esta sessão)", prd=prd_id, papel=papel,
+                              tipo="resumo_ausente", sessao=r.sessao, tarefa=tarefa)
             return
         estado.resumos = (estado.resumos + [{**res, "papel": papel, "tarefa": tarefa, "rodada": rodada, "sessao": r.sessao,
                                               "harness": harness, "em": datetime.now().isoformat(timespec="seconds")}])[-20:]

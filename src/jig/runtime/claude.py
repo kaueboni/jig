@@ -159,6 +159,7 @@ async def rodar(pedido: Pedido, registro: Callable, quota: Quota, detalhe: bool 
                 resposta.tipo_erro, resposta.sem_quota = erros.QUOTA, True
         break
     feed.fechar()
+    resposta.texto_sessao = "\n\n".join(feed.falas + ([resposta.texto] if resposta.texto and resposta.texto not in feed.falas else []))
     resposta.tokens, resposta.tokens_entrada, resposta.tokens_cache, resposta.tokens_saida = (
         soma.tokens, soma.tokens_entrada, soma.tokens_cache, soma.tokens_saida
     )

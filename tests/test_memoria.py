@@ -134,3 +134,21 @@ def test_arquivos_da_tarefa():
     plano = "- [ ] T1: a\n  mexe em `app/a.py` e web/b.ts\n- [ ] T2: b\n  `c.py`\n"
     assert memoria.arquivos_da_tarefa(plano, "T1") == ["app/a.py", "web/b.ts"]
     assert memoria.arquivos_da_tarefa(plano, "T2") == ["c.py"]
+
+
+def test_extrair_resumo_aceita_variacoes_que_os_modelos_escrevem():
+    assert memoria.extrair_resumo("## RESUMO\n**Feito:** parser da Adq A\n**Próximo passo:** Adq B")["proximo"] == "Adq B"
+    r = memoria.extrair_resumo("### Resumo da sessão:\n- FEITO: x\n- TENTADO: y\n- APRENDIZADOS: centavos em int")
+    assert r["feito"] == "x" and r["tentado"] == "y" and r["aprendi"] == "centavos em int"
+    assert memoria.extrair_resumo("RESUMO:\nFEITO: a\n\nMOTIVO: z\nVEREDITO: APROVADO")["feito"] == "a"
+
+
+def test_resumo_no_meio_da_sessao_e_achado(tmp_path):
+    from jig.runtime.base import Feed, Resposta
+    feed = Feed(lambda t, **d: None, "PRD-001", "developer")
+    feed.fala("Comecei pelo teste.")
+    feed.fala("RESUMO:\nFEITO: T1 pronta\nTENTADO: nada\nPROXIMO: T2")
+    feed.fala("Rodei os testes de novo, tudo verde.")
+    r = Resposta(texto="Rodei os testes de novo, tudo verde.", texto_sessao="\n\n".join(feed.falas))
+    assert memoria.extrair_resumo(r.texto) is None
+    assert memoria.extrair_resumo(r.texto_sessao)["feito"] == "T1 pronta"

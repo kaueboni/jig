@@ -133,3 +133,9 @@ def test_fala_vai_para_o_log_e_so_aparece_no_terminal_com_detalhe():
     assert [e["tipo"] for e in eventos] == ["fala", "fala"]
     assert eventos[0]["texto"] == "Vou ler o parser antes de mexer." and eventos[0]["quieto"] is True
     assert eventos[1]["quieto"] is False and eventos[1]["texto"].endswith("…") and len(eventos[1]["texto"]) <= 701
+
+
+def test_sessao_sem_resumo_fica_visivel_no_log(projeto):
+    _, eventos = _rodar_eventos(Roteiro())  # o developer do roteiro responde só "implementei"
+    ausentes = _tipo(eventos, "resumo_ausente")
+    assert ausentes and all(e["papel"] in ("developer", "tech-lead") for e in ausentes)

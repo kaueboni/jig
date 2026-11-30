@@ -55,8 +55,8 @@ CABECALHOS = {
     "armadilhas": "arquivo: erro → o que resolveu (PRD Tx), de rodadas que falharam e depois passaram.",
 }
 
-_RESUMO = re.compile(r"^\s*\**RESUMO\**\s*:?\s*\**\s*$", re.IGNORECASE | re.MULTILINE)
-_CAMPO = re.compile(r"^\s*[-*]?\s*\**(FEITO|TENTADO|PROXIMO|PRÓXIMO|APRENDI)\**\s*:\s*\**\s*(.*)$", re.IGNORECASE)
+_RESUMO = re.compile(r"^[ \t>#*_-]*RESUMO\b[^\n:]{0,30}:?[ \t*_]*", re.IGNORECASE | re.MULTILINE)
+_CAMPO = re.compile(r"^[ \t>#*_-]*(FEITO|TENTADO|PR[OÓ]XIMO(?: PASSO)?|APRENDI(?:ZADOS?)?)[ \t*_]*:[ \t*_]*(.*)$", re.IGNORECASE)
 _CAMINHO = re.compile(r"`([^`\s]+)`|(?<![\w/.-])((?:[\w.-]+/)+[\w.-]+|[\w-]+\.[a-zA-Z]{1,5})(?![\w/])")
 
 
@@ -84,11 +84,11 @@ def extrair_resumo(texto: str) -> dict | None:
     campos: dict[str, list[str]] = {}
     atual = None
     for linha in texto[blocos[-1].end():].splitlines():
-        if linha.lstrip().upper().startswith(("VEREDITO", "#")):
-            break
         m = _CAMPO.match(linha)
+        if not m and linha.lstrip().upper().startswith(("VEREDITO", "#", "MOTIVO")):
+            break
         if m:
-            atual = m.group(1).upper().replace("Ó", "O")
+            atual = {"F": "FEITO", "T": "TENTADO", "P": "PROXIMO", "A": "APRENDI"}[m.group(1).upper()[0]]
             campos.setdefault(atual, []).append(m.group(2).strip())
         elif not linha.strip():
             atual = None

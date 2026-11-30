@@ -37,7 +37,9 @@ def test_camadas_na_ordem_e_arquivos_ausentes_ignorados(tmp_path, monkeypatch):
     assert not lista[1].presente and not lista[2].presente
     assert final.startswith("# Você é o developer do Jig")
     assert "## Processo do Jig" in final and "TDD" in final and "RESUMO:" in final
-    assert "## Suas instruções" not in final and final.rstrip().endswith("Implemente a T1.")
+    assert "## Suas instruções" not in final
+    # o lembrete do RESUMO fecha o prompt, logo depois da tarefa
+    assert final.rstrip().endswith(camadas.LEMBRETE_RESUMO) and final.index("Implemente a T1.") < final.index(camadas.LEMBRETE_RESUMO)
 
     caminhos.instrucoes_globais("developer").parent.mkdir(parents=True)
     caminhos.instrucoes_globais("developer").write_text("Prefira funções puras.", encoding="utf-8")

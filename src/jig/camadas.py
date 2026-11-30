@@ -36,6 +36,9 @@ FEITO: o que ficou pronto
 TENTADO: o que não funcionou e por quê (ou "nada")
 PROXIMO: o próximo passo
 APRENDI: fatos duráveis do projeto que valem para as próximas tarefas (opcional)"""
+COM_RESUMO = ("developer", "tech-lead")
+LEMBRETE_RESUMO = ("Lembrete: a sua última mensagem da sessão termina com o bloco RESUMO: "
+                   "(FEITO:, TENTADO:, PROXIMO:, APRENDI:), mesmo que algo tenha dado errado.")
 CITAR_REGRAS = "Quando uma regra aprendida influenciar o que você fez, cite o id dela entre colchetes (ex.: [R4])."
 
 PROCESSO: dict[str, list[str]] = {
@@ -125,6 +128,8 @@ def juntar(papel: str, lista: list[Camada]) -> str:
     for c in lista:
         if c.texto:
             partes.append(f"## {c.nome}\n\n{c.texto}")
+    if papel in COM_RESUMO:
+        partes.append(LEMBRETE_RESUMO)
     return "\n\n".join(partes) + "\n"
 
 

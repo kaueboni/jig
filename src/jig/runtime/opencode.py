@@ -358,6 +358,7 @@ class HostOpencode:
         finally:
             self._sessao_ativa = None
             feed.fechar()
+        resposta.texto_sessao = "\n\n".join(feed.falas + ([resposta.texto] if resposta.texto and resposta.texto not in feed.falas else []))
         return resposta
 
     async def _tratar_evento(self, ev, session_id, directory, pedido, feed, resposta, motivo_aborto, vistos=None) -> None:

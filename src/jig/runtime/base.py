@@ -82,6 +82,7 @@ class Pedido:
 @dataclass
 class Resposta:
     texto: str = ""
+    texto_sessao: str = ""  # tudo que o agente escreveu na sessão, em ordem (o RESUMO pode não estar no fim)
     session_id: str | None = None
     erro: str | None = None
     tipo_erro: str | None = None  # um de runtime.erros.TIPOS
@@ -134,6 +135,7 @@ class Feed:
         self.base = {k: v for k, v in (("projeto", projeto), ("sessao", sessao)) if v}
         self.ultimo, self.repeticoes = None, 0
         self.observar: Callable[[dict], None] | None = None
+        self.falas: list[str] = []  # o texto completo de cada fala (o log guarda cortado)
 
     @classmethod
     def do_pedido(cls, registro: Callable, pedido: "Pedido") -> "Feed":
@@ -163,6 +165,7 @@ class Feed:
         texto = (texto or "").strip()
         if not texto:
             return
+        self.falas.append(texto)
         if len(texto) > FALA_MAX:
             texto = texto[:FALA_MAX].rstrip() + "…"
         self.fechar()
