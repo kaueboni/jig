@@ -57,11 +57,31 @@ def test_por_sessao_roda_offline_no_periodo_e_guarda_cache(monkeypatch):
     r = tokscale.por_sessao("2026-11-01", "2026-12-01", executar=_ok(RELATORIO, chamadas))
     assert r["disponivel"] and not r["erro"] and set(r["sessoes"]) == {"abc", "ses_9"}
     assert chamadas[0] == ["/usr/bin/tokscale", "models", "--json", "--group-by", "client,session,model",
-                           "--since", "2026-11-01", "--until", "2026-12-01", "--offline", "--no-spinner"]
+                           "--since", "2026-11-01", "--until", "2026-12-01", "--no-spinner"]
     tokscale.por_sessao("2026-11-01", "2026-12-01", executar=_ok(RELATORIO, chamadas))
     assert len(chamadas) == 1  # veio do cache
     tokscale.por_sessao("2026-10-01", "2026-12-01", executar=_ok(RELATORIO, chamadas))
     assert len(chamadas) == 2  # outro período, outra leitura
+
+
+def test_custo_zero_com_tokens_e_modelo_sem_preco():
+    s = tokscale.linhas_por_sessao({"entries": [
+        {"sessionId": "a", "model": "novo", "input": 10, "output": 5, "cost": 0.0},
+        {"sessionId": "b", "model": "vazio", "input": 0, "output": 0, "cost": 0.0}]})
+    assert s["a"][0]["custo"] is None and s["b"][0]["custo"] == 0.0
+
+
+def test_sem_rede_cai_para_offline(monkeypatch):
+    _com_tokscale(monkeypatch)
+    chamadas = []
+
+    def executar(cmd):
+        chamadas.append(cmd)
+        if "--offline" not in cmd:
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="error: network")
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(RELATORIO), stderr="")
+    r = tokscale.por_sessao("2026-11-01", "2026-12-01", executar=executar)
+    assert not r["erro"] and set(r["sessoes"]) == {"abc", "ses_9"} and chamadas[-1][-1] == "--offline"
 
 
 def test_por_sessao_mostra_erros_sem_levantar(monkeypatch):
