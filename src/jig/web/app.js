@@ -75,7 +75,7 @@ const linkSeguro = u => /^https:\/\//.test(u || '') ? u : '';
 /* ---------- estado do painel ---------- */
 const S = {
   data: null, offset: 0, view: 'inbox', proj: 'todos', sel: null, selSpan: null, aberto: false, erro: '', conexao: 'conectando', ocupado: false,
-  rasc: {}, parAberto: new Set(), abertos: new Set(), lidos: new Set(), logs: {}, regras: null, memoria: {}, agentes: {}, tokens: null,
+  rasc: {}, parAberto: new Set(), abertos: new Set(), lidos: new Set(), logs: {}, regras: null, memoria: {}, agentes: {}, tokens: null, tks: null, tksLendo: false, tksEm: 0,
   ev: {arquivo: null, desde: 0, pronto: false}, ultimo: {rows: '', detail: '', navs: ''}
 };
 try { S.soFala = localStorage.getItem('jig.soFala') === '1'; } catch (e) { S.soFala = false; }
@@ -108,8 +108,16 @@ async function carregarExtras() {
   if (S.view === 'memoria') for (const p of projetos().filter(x => x.ok && (S.proj === 'todos' || x.nome === S.proj)))
     tarefas.push(api('/api/memoria?projeto=' + encodeURIComponent(p.nome)).then(d => { S.memoria[p.nome] = d; }));
   if (S.view === 'agentes' && projAtual()) { const pj = projAtual(); tarefas.push(api('/api/agentes?projeto=' + encodeURIComponent(pj)).then(d => { S.agentes[pj] = d; })); }
-  if (S.view === 'tokens') tarefas.push(api('/api/tokens?dias=7').then(d => { S.tokens = d; }));
+  if (S.view === 'tokens') { tarefas.push(api('/api/tokens?dias=7').then(d => { S.tokens = d; })); carregarTokscale(); }
   await Promise.all(tarefas);
+}
+// tokscale roda por fora do ciclo: a primeira leitura pode levar segundos e não deve travar o painel
+async function carregarTokscale(forcar) {
+  if (S.tksLendo || (!forcar && S.tks && Date.now() - S.tksEm < 60000)) return;
+  S.tksLendo = true; render();
+  try { S.tks = await api('/api/tokscale?dias=7' + (forcar ? '&forcar=1' : '')); S.tksEm = Date.now(); }
+  catch (e) { S.tks = {disponivel: false, linhas: [], erro: 'não consegui falar com o painel', dica: ''}; }
+  finally { S.tksLendo = false; render('forcar'); }
 }
 async function carregarEventos() {
   const q = S.ev.arquivo ? `?arquivo=${encodeURIComponent(S.ev.arquivo)}&desde=${S.ev.desde}` : '?desde=0';
@@ -553,7 +561,25 @@ function vistaTokens() {
     <div class="tkwrap"><table class="tk"><thead><tr><th>Harness · modelo</th>${cab}<th>7 dias</th></tr></thead><tbody>${t1}</tbody></table></div>
     <h3><span>Por harness, modelo e projeto</span></h3>
     <div class="tkwrap"><table class="tk"><thead><tr><th>Harness · modelo · projeto</th>${cab}</tr></thead><tbody>${t2}</tbody></table></div>` : ''}
-    <p class="ro">Só tokens, sem custo. Entrada, cache e saída como cada harness informa; "—" quando o harness só deu o total.</p>`;
+    <p class="ro">Só tokens, sem custo. Entrada, cache e saída como cada harness informa; "—" quando o harness só deu o total.</p>
+    ${vistaTokscale(spark)}`;
+}
+function vistaTokscale(spark) {
+  const k = S.tks, tit = `<h3><span>Toda a máquina · tokscale</span><span>${k?.versao ? 'v' + esc(k.versao) + ' · ' : ''}últimos 7 dias</span></h3>`;
+  const nota = '<p class="ro">Lido pelo <a href="https://github.com/junhoyeo/tokscale" target="_blank" rel="noopener">tokscale</a> nos logs locais de cada agente (offline, nada sai da máquina): inclui o que você usou fora do Jig, em qualquer projeto. Não segue o seletor de projeto. Cache = leitura + escrita; saída inclui raciocínio.</p>';
+  if (!k) return tit + `<div class="empty"><b>${S.tksLendo ? 'Lendo os logs com o tokscale…' : 'Carregando…'}</b>A primeira leitura pode levar alguns segundos.</div>`;
+  if (!k.disponivel) return tit + `<div class="empty"><b>${k.erro ? 'Tokscale indisponível' : 'Tokscale não instalado'}</b>${esc(k.erro || k.dica)}</div>` + nota;
+  const atual = `<button class="btn" data-tks ${S.tksLendo ? 'disabled' : ''}>${S.tksLendo ? 'Lendo…' : 'Atualizar'}</button>`;
+  if (k.erro) return tit + `<div class="warnbox">${esc(k.erro)}</div><p>${atual}</p>` + nota;
+  if (!k.linhas.length) return tit + `<div class="empty"><b>Nenhum uso nos últimos 7 dias</b>O tokscale não achou sessões de nenhum agente neste período.</div>` + nota;
+  const clientes = [...new Set(k.linhas.map(l => l.cliente))].sort((a, b) => k.linhas.filter(l => l.cliente === b).reduce((s, l) => s + l.total, 0) - k.linhas.filter(l => l.cliente === a).reduce((s, l) => s + l.total, 0));
+  const linhas = clientes.map(c => {
+    const ls = k.linhas.filter(l => l.cliente === c).sort((a, b) => b.total - a.total);
+    return `<tr class="grp"><td colspan="7">${esc(ls[0].nome_cliente)}${ls[0].harness ? ' <span>· inclui as sessões do Jig</span>' : ''}</td></tr>` + ls.map(l =>
+      `<tr><td><i class="dotm" style="background:${corDe(l.harness)}"></i>${esc(l.modelo)}</td><td>${kfmt(l.entrada)}</td><td>${kfmt(l.cache)}</td><td>${kfmt(l.saida)}</td><td><b>${kfmt(l.total)}</b></td><td>${l.mensagens}</td><td>${spark(l)}</td></tr>`).join('');
+  }).join('');
+  return tit + `<div class="tkwrap"><table class="tk"><thead><tr><th>Cliente · modelo</th><th>Entrada</th><th>Cache</th><th>Saída</th><th>Total</th><th>Mensagens</th><th>7 dias</th></tr></thead><tbody>${linhas}</tbody></table></div>
+    <p>${atual}</p>` + nota;
 }
 
 /* ---------- paleta ⌘K ---------- */
@@ -596,6 +622,7 @@ document.addEventListener('click', e => {
   const spn = t.closest('[data-span]'); if (spn) { S.selSpan = spn.dataset.span; return render('forcar'); }
   if (t.closest('[data-sofala]')) { S.soFala = !S.soFala; try { localStorage.setItem('jig.soFala', S.soFala ? '1' : ''); } catch (e) {} return render('forcar'); }
   const ac = t.closest('[data-acao]'); if (ac) { const a = ac.dataset.acao; if (a === 'rodar') rodar(); if (a === 'parar') parar(); if (a === 'voltar') { S.aberto = false; render(true); } return; }
+  if (t.closest('[data-tks]')) return carregarTokscale(true);
   const fi = t.closest('[data-fila]'); if (fi) return porNaFila(prd(fi.dataset.fila));
   const tr = t.closest('[data-trocar]'); if (tr) return trocarHarness(prd(tr.dataset.trocar));
   const vi = t.closest('[data-visto]'); if (vi) return marcarVisto(vi.dataset.visto);

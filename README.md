@@ -100,6 +100,8 @@ O detalhe de cada PRD mostra a **cascata de execução**: uma linha por sessão,
 
 Tokens nunca somam modelos diferentes: a unidade é harness · modelo, com entrada, cache e saída separados, por modelo e por projeto, sempre com o nome real do modelo. Sem custo em dinheiro.
 
+Com o [tokscale](https://github.com/junhoyeo/tokscale) instalado (`npm install -g tokscale`), a página Tokens ganha a seção **Toda a máquina**: o que o tokscale lê nos logs locais de cada agente (Claude Code, OpenCode, Codex, Gemini CLI, Cursor…), inclusive o uso fora do Jig, por cliente · modelo e com a série dos 7 dias. Roda com `--offline` (nada sai da máquina), guarda o resultado por um minuto e não segue o seletor de projeto; também só tokens, sem custo. Outro executável: `JIG_TOKSCALE=/caminho/do/tokscale`. O `jig doctor` mostra se ele foi encontrado (opcional: sem ele, nada muda).
+
 Segurança local: o servidor só escuta em `127.0.0.1`, recusa `Host` diferente de `localhost:<porta>`/`127.0.0.1:<porta>`, exige um token gerado a cada subida (que vai na página) em toda leitura e ação, não tem CORS e não guarda cache. "Rodar turno" sobe o `jig run` num processo à parte: fechar o painel não para o turno.
 
 ## Prompts em camadas
