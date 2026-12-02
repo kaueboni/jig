@@ -169,6 +169,7 @@ function avisarEvento(e) {
   let titulo = '', texto = '', tipo = 'fim';
   if (e.tipo === 'estacionado') { titulo = `${quem} estacionou`; texto = e.pendencia?.pergunta || 'Esperando você na Inbox.'; tipo = 'espera'; }
   else if (e.tipo === 'pr_pronto') { titulo = `${quem} pronto para revisão`; texto = 'O PR está esperando o seu merge.'; tipo = 'revisar'; }
+  else if (e.tipo === 'turno_fim' && e.motivo === 'esperando merge') { titulo = 'Nada para rodar'; texto = textoBloqueados(e.bloqueados) + '. Faça o merge para liberar.'; tipo = 'revisar'; }
   else if (e.tipo === 'turno_fim') { titulo = 'Turno terminado'; texto = `${(e.prs || []).length} PR(s) · ${(e.estacionados || []).length} esperando você`; }
   else if (e.tipo === 'troca_harness' && String(e.motivo || '').startsWith('automático')) {
     titulo = 'Troca automática de harness'; texto = `${quem}: ${e.papel} foi para o ${HAR[e.para]?.nome || e.para}${e.handoff ? ' com o handoff ' + e.handoff : ''}.`; tipo = 'hAberto';
@@ -266,6 +267,7 @@ function linhaInbox(i) {
   if (i.tipo === 'pend' && p) return {ico: ICO.espera, t: `${tagProj(p.proj)}<small>${esc(p.id)}</small>${esc(p.pendencia?.rotulo || 'Esperando você')}`, s: esc(p.pendencia?.pergunta || ''), w: ha(i.t)};
   if (i.tipo === 'pr' && p) return {ico: ICO.revisar, t: `${tagProj(p.proj)}<small>${esc(p.id)}</small>Pronto para revisão`, s: esc(p.titulo), w: ha(i.t)};
   if (i.tipo === 'regra') { const r = regraDaInbox(i); return {ico: ICO.proposta, t: `${tagProj(i.proj)}Regra proposta`, s: esc(r?.texto || ''), w: ha(i.t)}; }
+  if (i.motivo === 'esperando merge') return {ico: ICO.revisar, t: 'Nada para rodar: esperando merge', s: esc(textoBloqueados(i.bloqueados)), w: ha(i.t)};
   return {ico: ICO.fim, t: 'Turno terminado', s: `${(i.prs || []).length} PR(s) · ${(i.estacionados || []).length} esperando você${i.motivo ? ' · ' + esc(i.motivo) : ''}`, w: ha(i.t)};
 }
 function ultimoSpan(p) { return [...p.spans].reverse().find(s => s.harness !== 'espera'); }
@@ -274,6 +276,7 @@ function linhaPrd(p) {
   const s = p.status === 'rodando' ? (a ? `${esc(a.nome)}${a.sub && a.sub !== a.papel ? ' · ' + esc(a.sub) : ''} · ${esc(a.papel)}` : 'começando')
     : p.status === 'espera' ? esc(p.pendencia?.pergunta || '') : p.status === 'revisar' ? `${p.tarefas.length} tarefas · ${p.spans.filter(x => x.harness !== 'espera').length} sessões`
     : p.status === 'rascunho' ? (p.checagem.erros.length ? `${p.checagem.erros.length} pendência(s) na regra de pronto` : 'passa na regra de pronto')
+    : p.bloqueio ? `<span class="bloq">${esc(p.bloqueio)}</span>`
     : `${esc(p.tipo)} · ${esc(p.tamanho)}${p.respostas.length ? ' · volta com a sua resposta' : ''}`;
   return {ico: ICO[p.status] || ICO.fila, t: `${tagProj(p.proj)}<small>${esc(p.id)}</small>${esc(p.titulo)}`, s, w: p.status === 'rodando' && p.ativa ? esc(p.ativa) : ''};
 }
@@ -371,6 +374,11 @@ function detalhe() {
       const url = linkSeguro(p.pr);
       return back + vistaPrd(p, `<div class="send" style="margin:0 0 16px">${url ? `<a class="btn pri" style="display:inline-flex;align-items:center;text-decoration:none" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Abrir o PR no GitHub</a>` : ''}<button class="btn" data-visto="${esc(item.id)}">Marcar como visto</button><span>o merge continua no GitHub</span></div>`, 'Inbox');
     }
+    if (item.motivo === 'esperando merge') {
+      const deps = [...new Map((item.bloqueados || []).filter(b => b.dep).map(b => [b.prd.split('/')[0] + '/' + b.dep, b])).values()];
+      const links = deps.map(b => { const proj = b.prd.split('/')[0], url = prDaDependencia(proj, b.dep); return url ? `<a class="btn" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Abrir o PR de ${esc(b.dep)}</a>` : ''; }).join(' ');
+      return back + `<div class="crumbs">Inbox</div><h1 class="dtitle">Nada para rodar: esperando merge</h1><p class="ctx">O turno começou, mas todos os PRDs prontos dependem de PRs que ainda não sofreram merge: ${esc(textoBloqueados(item.bloqueados))}. Faça o merge e rode o turno de novo.</p><p>${links}</p><button class="btn" data-visto="${esc(item.id)}">Marcar como visto</button>`;
+    }
     return back + `<div class="crumbs">Inbox</div><h1 class="dtitle">Turno terminado</h1><p class="ctx">${(item.prs || []).length} PR(s) para revisar e ${(item.estacionados || []).length} esperando você${item.motivo ? ` · ${esc(item.motivo)}` : ''}.</p><button class="btn" data-visto="${esc(item.id)}">Marcar como visto</button>`;
   }
   if (S.view === 'regras') { const x = itensDaVista().find(i => i.key === S.sel); return back + (x ? vistaRegra(x.regra, 'Regras aprendidas') : ''); }
@@ -390,7 +398,21 @@ function cabecalho(p, secao) {
   const st = ST[p.status] || ['fila', p.status], url = linkSeguro(p.pr);
   return `<div class="crumbs">${esc(secao)} · ${esc(p.proj)} · ${esc(p.id)}</div><h1 class="dtitle">${esc(p.titulo)}</h1>
     <div class="meta"><span class="pill">${ICO[st[0]]}${st[1]}</span><span class="pill">${esc(p.proj)}</span><span class="pill">${esc(p.tipo)}</span><span class="pill">${esc(p.tamanho)}</span>${url ? `<span class="pill"><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url.replace(/^https:\/\/github\.com\//, ''))}</a></span>` : ''}</div>
-    ${p.erro_estado ? `<div class="warnbox">${esc(p.erro_estado)}</div>` : ''}`;
+    ${p.erro_estado ? `<div class="warnbox">${esc(p.erro_estado)}</div>` : ''}${p.bloqueio ? blocoBloqueio(p) : ''}`;
+}
+// o PR de que um PRD depende (mesmo projeto), para o atalho "abrir o PR"
+function prDaDependencia(proj, dep) { const d = dep && prd(`${proj}/${dep}`); return d ? linkSeguro(d.pr) : ''; }
+function blocoBloqueio(p) {
+  const url = prDaDependencia(p.proj, p.bloqueio_dep);
+  return `<div class="warnbox"><b>Não roda ainda:</b> ${esc(p.bloqueio)}. O turno pula este PRD até o merge.${url ? ` <a href="${esc(url)}" target="_blank" rel="noopener noreferrer">Abrir o PR de ${esc(p.bloqueio_dep)}</a>` : ''}</div>`;
+}
+function textoBloqueados(lista) {
+  const por = {};
+  for (const b of lista || []) { const id = b.prd.split('/').pop(); (por[b.dep || b.motivo] = por[b.dep || b.motivo] || []).push(id); }
+  return Object.entries(por).map(([dep, ids]) => {
+    const l = ids.length === 1 ? ids[0] : ids.slice(0, -1).join(', ') + ' e ' + ids[ids.length - 1];
+    return /^PRD-/.test(dep) ? `${l} ${ids.length === 1 ? 'espera' : 'esperam'} o merge do PR de ${dep}` : `${l}: ${dep}`;
+  }).join('; ');
 }
 function estatisticas(p) {
   const vivo = p.spans.filter(s => s.harness !== 'espera' && s._fim === null && s.res === 'rodando').reduce((a, s) => a + (agora() - s._ini), 0);

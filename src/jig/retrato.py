@@ -276,6 +276,9 @@ def retrato() -> dict:
     lidos = set(painel["vistos"])
     projetos, prds, inbox = [], [], []
     usados: dict[str, set[str]] = {}
+    fim = next((e for e in reversed(evs) if e.get("tipo") == "turno_fim"), None)
+    # o que o último turno pulou por dependência (sem chamar o gh a cada leitura do painel)
+    bloqueios = {b.get("prd"): b for b in ((fim or {}).get("bloqueados") or [])}
     for proj in listar_projetos():
         nome, raiz = proj["nome"], Path(proj["caminho"])
         base = {"nome": nome, "caminho": str(raiz), "id": caminhos.id_projeto(raiz), "pendencias": 0, "ok": True}
@@ -329,6 +332,8 @@ def retrato() -> dict:
                 "minutos_agente": round(sum(s.get("minutos") or 0 for s in spans if s["harness"] != "espera"), 1),
                 "rodadas_extras": sum(1 for s in spans if s["papel"] == "developer" and (s.get("rodada") or 1) > 1),
                 "arquivo": str(p.caminho),
+                "bloqueio": (bloqueios.get(key) or {}).get("motivo", "") if p.status in ("pronto", "na-fila") else "",
+                "bloqueio_dep": (bloqueios.get(key) or {}).get("dep", "") if p.status in ("pronto", "na-fila") else "",
             }
             prds.append(item)
             if p.status == "estacionado" and estado.pendencia:
@@ -344,10 +349,10 @@ def retrato() -> dict:
                           "prd": f"{nome}/{prop.prd}" if prop.prd else None, "t": prop.criada, "lido": False})
             base["pendencias"] += 1
         projetos.append(base)
-    fim = next((e for e in reversed(evs) if e.get("tipo") == "turno_fim"), None)
     if fim is not None and f"fim:{fim.get('hora')}" not in lidos and turno["estado"] == "parado":
         inbox.append({"id": f"fim:{fim.get('hora')}", "tipo": "fim", "t": fim.get("hora"), "lido": False, "proj": None,
-                      "motivo": fim.get("motivo") or "", "prs": fim.get("prs") or [], "estacionados": fim.get("estacionados") or []})
+                      "motivo": fim.get("motivo") or "", "prs": fim.get("prs") or [], "estacionados": fim.get("estacionados") or [],
+                      "bloqueados": fim.get("bloqueados") or []})
     inbox.sort(key=lambda i: i.get("t") or "", reverse=True)
     # harness → provedores configurados, para o painel mostrar "OpenCode · OpenRouter" sem nome fixo
     harnesses = {h: sorted({nome_provedor(p) for p in ps}) for h, ps in usados.items()}

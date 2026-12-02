@@ -880,6 +880,23 @@ def _inbox(raiz: Path, prd_id: str, motivo: str) -> None:
         f.write(f"\n## {prd_id} — {datetime.now():%d/%m %H:%M}\n\n{motivo}\n")
 
 
+def resumo_bloqueados(bloqueados: list[dict]) -> str:
+    """'PRD-006 e PRD-007 esperam o merge do PR de PRD-005; PRD-008 espera o de PRD-004'."""
+    por_dep: dict[str, list[str]] = {}
+    outros: list[str] = []
+    for b in bloqueados:
+        nome = b["prd"].split("/")[-1]
+        if b.get("dep"):
+            por_dep.setdefault(b["dep"], []).append(nome)
+        else:
+            outros.append(f"{nome} ({b['motivo']})")
+    partes = []
+    for dep, ids in por_dep.items():
+        lista = ids[0] if len(ids) == 1 else ", ".join(ids[:-1]) + " e " + ids[-1]
+        partes.append(f"{lista} {'espera' if len(ids) == 1 else 'esperam'} o merge do PR de {dep}")
+    return "; ".join(partes + outros)
+
+
 def dependencias_ok(raiz: Path, p: prdmod.Prd, backlog: Path) -> tuple[bool, str]:
     for dep in p.meta.get("depende_de") or []:
         caminho = prdmod.encontrar(backlog, str(dep))
@@ -944,7 +961,7 @@ async def rodar_turno(
     quota = Quota()
     esgotados: set[str] = set()
     cfg_aviso: dict | None = None  # o último config lido decide se o fim do turno avisa
-    resumo: dict = {"pr-aberto": [], "estacionado": [], "pausa": "", "pulados": []}
+    resumo: dict = {"pr-aberto": [], "estacionado": [], "pausa": "", "pulados": [], "bloqueados": []}
     feitos = 0
     try:
         for proj in reg.listar():
@@ -966,12 +983,20 @@ async def rodar_turno(
                 if not ok:
                     registro(f"pulado: {motivo}", prd=p.id)
                     resumo["pulados"].append(p.id)
+                    dep = re.search(r"\b(PRD-\d+)\b", motivo)
+                    resumo["bloqueados"].append({"prd": f"{proj['nome']}/{p.id}", "motivo": motivo,
+                                                 "dep": dep.group(1) if dep and "merge" in motivo else ""})
                     continue
                 turno.checar_limites()
                 situacao = await turno.executar(caminho)
                 resumo.setdefault(situacao, []).append(f"{proj['nome']}/{p.id}")
                 feitos += 1
-        if feitos == 0:
+        if feitos == 0 and resumo["bloqueados"]:
+            n = len(resumo["bloqueados"])
+            registro(f"nada para rodar: {n} PRD{'s' if n > 1 else ''} pronto{'s' if n > 1 else ''}, mas "
+                     f"{resumo_bloqueados(resumo['bloqueados'])}. Faça o merge para liberar.",
+                     tipo="fila_bloqueada", bloqueados=resumo["bloqueados"])
+        elif feitos == 0:
             registro("nada na fila: nenhum PRD com status pronto")
         return resumo
     except Pausa as e:
@@ -991,9 +1016,13 @@ async def rodar_turno(
             + f" · quota semana {_pct(quota.semanal)}"
             + (f" · sem quota: {', '.join(sorted(esgotados))}" if esgotados else ""),
             tipo="turno_fim", projeto=projeto or "",
-            motivo=resumo["pausa"] or resumo.get("erro") or ("fila vazia" if feitos == 0 else "fila terminou"),
-            prs=resumo["pr-aberto"], estacionados=resumo["estacionado"],
+            motivo=resumo["pausa"] or resumo.get("erro") or (
+                ("esperando merge" if resumo["bloqueados"] else "fila vazia") if feitos == 0 else "fila terminou"),
+            prs=resumo["pr-aberto"], estacionados=resumo["estacionado"], bloqueados=resumo["bloqueados"],
         )
+        if not feitos and not resumo["pausa"] and not resumo.get("erro") and resumo["bloqueados"]:
+            notificacao.avisar("Nada para rodar", resumo_bloqueados(resumo["bloqueados"]) + ".", urgente=False,
+                               cfg=cfg_aviso, evento="fim")
         if feitos or resumo["pausa"] or resumo.get("erro"):  # turno que não fez nada não incomoda
             partes = [f"{len(resumo['pr-aberto'])} PR(s)", f"{len(resumo['estacionado'])} estacionado(s)"]
             if resumo["pausa"]:

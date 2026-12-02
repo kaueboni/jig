@@ -74,7 +74,7 @@ O PRD é o único ponto em que você decide: o Jig escreve a spec e o advisor ap
 
 O jeito mais fácil de escrever um é o `/prd <ideia>` no Claude Code: ele lê o código, pergunta uma coisa por vez e roda `jig prd checar` até passar. O painel mostra os rascunhos, o que falta na regra de pronto e o botão "Pôr na fila". Para adiantar pelo celular, veja [docs/prd-pelo-celular.md](docs/prd-pelo-celular.md).
 
-A fila ordena por `ordem` (campo opcional no cabeçalho do PRD; o painel muda com ↑/↓), depois prioridade e id. Responder uma pendência põe o PRD no topo.
+A fila ordena por `ordem` (campo opcional no cabeçalho do PRD; o painel muda com ↑/↓), depois prioridade e id. Responder uma pendência põe o PRD no topo. Um PRD com `depende_de` só roda depois do merge do PR de que ele depende; até lá o turno o pula. Quando todos os prontos estão nessa situação, o turno avisa quem espera o merge de quê (no terminal, na Inbox, numa notificação e em cada PRD da Fila, com o atalho para o PR), em vez de terminar calado.
 
 ## O turno
 
