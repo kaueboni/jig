@@ -108,5 +108,20 @@ def checar_opencode(executar: Executor = _executar) -> Checagem:
     return Checagem("OpenCode", OK, f"{texto[0]} (confira o Gemini com `jig doctor --opencode`)")
 
 
+def checar_tokscale(executar: Executor = _executar) -> Checagem:
+    """Opcional: sem ele, a página Tokens só mostra as sessões do próprio Jig."""
+    from jig.tokscale import DICA_INSTALAR, comando
+
+    cmd = comando()
+    if cmd is None:
+        return Checagem("tokscale (opcional)", AVISO, f"não encontrado: a página Tokens mostra só o Jig. {DICA_INSTALAR}")
+    try:
+        r = executar(cmd + ["--version"])
+    except (OSError, subprocess.SubprocessError) as e:
+        return Checagem("tokscale (opcional)", AVISO, f"erro ao rodar `tokscale --version`: {e}")
+    texto = (r.stdout or r.stderr or "").strip().splitlines()
+    return Checagem("tokscale (opcional)", OK if r.returncode == 0 else AVISO, texto[0] if texto else "ok")
+
+
 def rodar_checagens() -> list[Checagem]:
-    return [checar_python(), checar_git(), checar_gh(), checar_sdk(), checar_credencial(), checar_opencode()]
+    return [checar_python(), checar_git(), checar_gh(), checar_sdk(), checar_credencial(), checar_opencode(), checar_tokscale()]

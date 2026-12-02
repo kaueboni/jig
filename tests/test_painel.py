@@ -68,7 +68,10 @@ def test_host_estranho_ou_sem_token_recebe_403(srv):
     assert _pedir(srv, "DELETE", "/api/retrato")[0] == 403
 
 
-def test_leituras(srv, projeto):
+def test_leituras(srv, projeto, monkeypatch):
+    from jig import tokscale
+
+    monkeypatch.setattr(tokscale.shutil, "which", lambda nome: None)  # não roda o tokscale real no teste
     _turno(Roteiro())
     status, dados, _ = _pedir(srv, "GET", "/api/retrato")
     assert status == 200 and dados["prds"][0]["key"] == "app/PRD-001"
@@ -76,7 +79,8 @@ def test_leituras(srv, projeto):
     assert status == 200 and dados["eventos"] and dados["desde"] > 0
     sid = next(e["sessao"] for e in dados["eventos"] if e.get("tipo") == "sessao_inicio")
     assert _pedir(srv, "GET", f"/api/eventos?sessao={sid}")[1]["eventos"][0]["tipo"] == "sessao_inicio"
-    assert _pedir(srv, "GET", "/api/tokens?dias=7")[1]["dias"]
+    tk = _pedir(srv, "GET", "/api/tokens?forcar=1")[1]
+    assert tk["desde"] <= tk["ate"] and tk["custo"]["disponivel"] is False and "sessoes" in tk
     assert "developer" in _pedir(srv, "GET", "/api/agentes?projeto=app")[1]["papeis"]
     assert _pedir(srv, "GET", "/api/regras")[0] == 200
     assert _pedir(srv, "GET", "/api/memoria?projeto=app")[1]["projeto"] == "app"

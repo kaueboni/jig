@@ -480,6 +480,7 @@ class Turno:
             tokens_cache=r.tokens_cache, tokens_saida=r.tokens_saida, minutos=r.minutos,
             resultado="erro" if erro else "ok", erro=resumir_erro(erro), tipo_erro=r.tipo_erro or "",
             provider=pedido.provider, regras_citadas=regrasmod.citadas(r.texto),
+            sessao_harness=r.session_id or "",  # liga a sessão do Jig à do harness (custo pelo tokscale)
         )
 
     def _corpo_pr(self, p: prdmod.Prd, estado: EstadoPrd, lista: list[tuple[str, str, bool]], nota: str = "") -> str:

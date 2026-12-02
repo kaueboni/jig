@@ -75,7 +75,7 @@ const linkSeguro = u => /^https:\/\//.test(u || '') ? u : '';
 /* ---------- estado do painel ---------- */
 const S = {
   data: null, offset: 0, view: 'inbox', proj: 'todos', sel: null, selSpan: null, aberto: false, erro: '', conexao: 'conectando', ocupado: false,
-  rasc: {}, parAberto: new Set(), abertos: new Set(), lidos: new Set(), logs: {}, regras: null, memoria: {}, agentes: {}, tokens: null,
+  rasc: {}, parAberto: new Set(), abertos: new Set(), lidos: new Set(), logs: {}, regras: null, memoria: {}, agentes: {}, tokens: null, tkPer: '30', tkDe: '', tkAte: '', tkSel: new Set(),
   ev: {arquivo: null, desde: 0, pronto: false}, ultimo: {rows: '', detail: '', navs: ''}
 };
 try { S.soFala = localStorage.getItem('jig.soFala') === '1'; } catch (e) { S.soFala = false; }
@@ -108,9 +108,22 @@ async function carregarExtras() {
   if (S.view === 'memoria') for (const p of projetos().filter(x => x.ok && (S.proj === 'todos' || x.nome === S.proj)))
     tarefas.push(api('/api/memoria?projeto=' + encodeURIComponent(p.nome)).then(d => { S.memoria[p.nome] = d; }));
   if (S.view === 'agentes' && projAtual()) { const pj = projAtual(); tarefas.push(api('/api/agentes?projeto=' + encodeURIComponent(pj)).then(d => { S.agentes[pj] = d; })); }
-  if (S.view === 'tokens') tarefas.push(api('/api/tokens?dias=7').then(d => { S.tokens = d; }));
+  if (S.view === 'tokens') tarefas.push(carregarTokens());
   await Promise.all(tarefas);
 }
+// pede o período escolhido e o anterior do mesmo tamanho (para a comparação); "Tudo" = até um ano
+function faixaTokens() {
+  const hoje = iso(new Date());
+  if (S.tkPer === 'tudo') return [somaDias(hoje, -365), hoje];
+  const [de, ate] = periodo(), n = Math.round((new Date(ate + 'T12:00') - new Date(de + 'T12:00')) / 864e5) + 1;
+  return [somaDias(de, -n), ate];
+}
+async function carregarTokens() {
+  const [de, ate] = faixaTokens(), chave = de + '|' + ate;
+  const d = await api(`/api/tokens?desde=${de}&ate=${ate}`);
+  if (chave === faixaTokens().join('|')) { S.tokens = d; S.tokensChave = chave; }
+}
+function mudouFaixa() { render('forcar'); carregarTokens().then(() => render('forcar')).catch(() => {}); }
 async function carregarEventos() {
   const q = S.ev.arquivo ? `?arquivo=${encodeURIComponent(S.ev.arquivo)}&desde=${S.ev.desde}` : '?desde=0';
   const d = await api('/api/eventos' + q);
@@ -520,40 +533,98 @@ function vistaRascunho(p) {
     ? `<p class="ctx">Ainda não passa na regra de pronto:</p><div class="decis">${e.map(c => `<div>• ${esc(c)}</div>`).join('')}${a.map(c => `<div>• aviso: ${esc(c)}</div>`).join('')}</div><p class="ctx" style="margin-top:12px">Complete no Claude Code com /prd ${esc(p.id)} e volte aqui.</p>`
     : `<p class="ctx">Passa na regra de pronto. Na fila, o Jig escreve a spec, o advisor revisa e as tarefas viram commits num PR em rascunho.</p>${a.length ? `<div class="decis">${a.map(c => `<div>• aviso: ${esc(c)}</div>`).join('')}</div><p></p>` : ''}<button class="btn pri" data-fila="${esc(p.key)}" ${S.ocupado ? 'disabled' : ''}>Pôr na fila</button>`);
 }
+const nSes = l => { const n = new Set(l.map(x => x.sid)).size; return `${n} sess${n === 1 ? 'ão' : 'ões'}`; };
+const usd = v => v === null || v === undefined ? '—' : v > 0 && v < 0.01 ? '< US$ 0,01' : 'US$ ' + v.toLocaleString('pt-BR', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const num = v => v.toLocaleString('pt-BR', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const usdc = v => v >= 100 ? 'US$ ' + Math.round(v) : usd(v);
+const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const somaDias = (s, n) => { const d = new Date(s + 'T12:00'); d.setDate(d.getDate() + n); return iso(d); };
+const diaCurto = s => { const [, m, d] = s.split('-'); return `${+d}/${+m}`; };
+const PERIODOS = [['7', '7 dias'], ['30', '30 dias'], ['mes', 'Este mês'], ['tudo', 'Tudo'], ['custom', 'Período']];
+function periodo() {
+  const hoje = iso(new Date());
+  if (S.tkPer === 'custom' && S.tkDe && S.tkAte) return S.tkDe <= S.tkAte ? [S.tkDe, S.tkAte] : [S.tkAte, S.tkDe];
+  if (S.tkPer === 'mes') return [hoje.slice(0, 8) + '01', hoje];
+  if (S.tkPer === 'tudo') return [(S.tokens?.sessoes || []).reduce((m, x) => x.dia < m ? x.dia : m, hoje), hoje];
+  return [somaDias(hoje, -(+(S.tkPer === 'custom' ? 30 : S.tkPer || 7)) + 1), hoje];
+}
 function vistaTokens() {
   const t = S.tokens;
   if (!t) return '<div class="empty"><b>Carregando…</b></div>';
-  const porProj = S.proj === 'todos' ? t.por_projeto : t.por_projeto.filter(x => x.projeto === S.proj);
-  const modelos = S.proj === 'todos' ? t.por_modelo : Object.values(porProj.reduce((acc, x) => {
-    const k = x.harness + '|' + x.modelo, a = acc[k] || (acc[k] = {harness: x.harness, modelo: x.modelo, entrada: 0, cache: 0, saida: 0, total: 0, sessoes: 0, separado: true});
-    for (const c of ['entrada', 'cache', 'saida', 'total', 'sessoes']) a[c] += x[c]; a.separado = a.separado && x.separado; return acc;
-  }, {}));
-  const spark = l => {
-    if (!l.serie) return '<span style="color:var(--faint)">—</span>';
-    const max = Math.max(...l.serie, 1), n = l.serie.length, w = 70 / n;
-    return `<svg class="spark" viewBox="0 0 70 22" role="img" aria-label="últimos ${n} dias">${l.serie.map((x, i) => { const h = Math.max(x / max * 22, x ? 1.5 : .5); return `<rect x="${i * w}" y="${22 - h}" width="${w - 3}" height="${h}" rx="1" fill="${corDe(l.harness)}" opacity="${i === n - 1 ? 1 : .55}"/>`; }).join('')}</svg>`;
-  };
-  const cel = x => x.separado ? `<td>${kfmt(x.entrada)}</td><td>${kfmt(x.cache)}</td><td>${kfmt(x.saida)}</td><td><b>${kfmt(x.total)}</b></td><td>${x.sessoes}</td>`
-    : `<td>—</td><td>—</td><td>—</td><td><b>${kfmt(x.total)}</b></td><td>${x.sessoes}</td>`;
-  const nome = l => `<i class="dotm" style="background:${corDe(l.harness)}"></i>${esc(l.modelo)}`;
-  let t1 = '', t2 = '';
-  for (const har of ['claude-code', 'opencode']) {
-    const ls = modelos.filter(l => l.harness === har).sort((a, b) => b.total - a.total); if (!ls.length) continue;
-    t1 += `<tr class="grp"><td colspan="7">${grupo(har)}</td></tr>` + ls.map(l => `<tr><td>${nome(l)}</td>${cel(l)}<td>${spark(l)}</td></tr>`).join('');
-    t2 += `<tr class="grp"><td colspan="6">${grupo(har)}</td></tr>` + ls.map(l => {
-      const ps = porProj.filter(x => x.harness === l.harness && x.modelo === l.modelo).sort((a, b) => b.total - a.total);
-      return `<tr class="sub"><td colspan="6">${nome(l)}</td></tr>` + ps.map(q => `<tr><td class="ind">${esc(q.projeto)}</td>${cel(q)}</tr>`).join('');
-    }).join('');
+  S.tkSel = S.tkSel || new Set();
+  const [de, ate] = periodo(), ndias = Math.round((new Date(ate + 'T12:00') - new Date(de + 'T12:00')) / 864e5) + 1;
+  const doProj = x => S.proj === 'todos' || x.projeto === S.proj;
+  const noPeriodo = (x, a, b) => x.dia >= a && x.dia <= b;
+  const base = t.sessoes.filter(doProj);
+  // PRDs do período (sem o filtro de seleção: é a lista onde você escolhe)
+  const porPrd = {};
+  for (const x of base.filter(x => noPeriodo(x, de, ate))) {
+    const p = porPrd[x.prd] || (porPrd[x.prd] = {key: x.prd, projeto: x.projeto, id: x.prd.split('/')[1], titulo: t.prds[x.prd]?.titulo || '', status: t.prds[x.prd]?.status || '', prd: 0, exec: 0, sids: new Set()});
+    p[x.fase === 'prd' ? 'prd' : 'exec'] += x.custo || 0; p.sids.add(x.sid);
   }
-  const cab = '<th>Entrada</th><th>Cache</th><th>Saída</th><th>Total</th><th>Sessões</th>';
-  const vazio = !modelos.length ? '<div class="empty"><b>Nenhuma sessão nos últimos 7 dias</b>Os tokens aparecem aqui assim que um turno rodar.</div>' : '';
-  return `<div class="crumbs">Tokens · ${esc(S.proj === 'todos' ? 'todos os projetos' : S.proj)}</div><h1 class="dtitle">Tokens dos últimos 7 dias</h1>
-    <p class="ctx">Cada modelo tem a sua conta: os números não somam modelos diferentes.${viaProvedor()}</p>${vazio}
-    ${modelos.length ? `<h3><span>Por harness e modelo</span><span>últimos 7 dias</span></h3>
-    <div class="tkwrap"><table class="tk"><thead><tr><th>Harness · modelo</th>${cab}<th>7 dias</th></tr></thead><tbody>${t1}</tbody></table></div>
-    <h3><span>Por harness, modelo e projeto</span></h3>
-    <div class="tkwrap"><table class="tk"><thead><tr><th>Harness · modelo · projeto</th>${cab}</tr></thead><tbody>${t2}</tbody></table></div>` : ''}
-    <p class="ro">Só tokens, sem custo. Entrada, cache e saída como cada harness informa; "—" quando o harness só deu o total.</p>`;
+  for (const k of [...S.tkSel]) if (!porPrd[k]) S.tkSel.delete(k);
+  const sel = S.tkSel.size ? x => S.tkSel.has(x.prd) : () => true;
+  const ss = base.filter(x => noPeriodo(x, de, ate) && sel(x));
+  const ant = base.filter(x => noPeriodo(x, somaDias(de, -ndias), somaDias(de, -1)) && sel(x));
+  const temCusto = ss.some(x => x.custo !== null && x.custo !== undefined);
+  const soma = (l, f) => l.filter(f || (() => true)).reduce((a, x) => a + (x.custo || 0), 0);
+  const cTot = temCusto ? soma(ss) : null, cPrd = temCusto ? soma(ss, x => x.fase === 'prd') : null, cExec = temCusto ? cTot - cPrd : null, cAnt = soma(ant);
+  const delta = temCusto && cAnt > 0 && !S.tkSel.size ? Math.round((cTot - cAnt) / cAnt * 100) : null;
+  const nPrds = new Set(ss.map(x => x.prd)).size;
+  // filtros
+  const segs = PERIODOS.map(([k, r]) => `<button class="seg ${(S.tkPer || '7') === k ? 'on' : ''}" data-tkper="${k}">${r}</button>`).join('');
+  const datas = (S.tkPer === 'custom') ? `<span class="tkdatas"><input type="date" data-tkde value="${de}" max="${iso(new Date())}"> até <input type="date" data-tkate value="${ate}" max="${iso(new Date())}"></span>` : '';
+  const projs = ['todos', ...new Set(t.sessoes.map(x => x.projeto))];
+  const filtros = `<div class="tkf"><div class="segs">${segs}</div>${datas}
+    <select class="tksel" data-tkproj>${projs.map(p => `<option value="${esc(p)}" ${S.proj === p ? 'selected' : ''}>${p === 'todos' ? 'Todos os projetos' : esc(p)}</option>`).join('')}</select>
+    ${S.tkSel.size ? `<button class="chip" data-tklimpar>${S.tkSel.size} PRD${S.tkSel.size > 1 ? 's' : ''} selecionado${S.tkSel.size > 1 ? 's' : ''} <span aria-hidden="true">✕</span></button>` : ''}</div>`;
+  // KPIs
+  const kpis = `<div class="kpis">
+    <div class="kpi big"><span>Custo estimado</span><b>${usd(cTot)}</b><small>${delta === null ? `${nPrds} PRD${nPrds === 1 ? '' : 's'} · ${nSes(ss)}` : `<em class="${delta > 0 ? 'up' : 'down'}">${delta > 0 ? '▲' : '▼'} ${Math.abs(delta)}%</em> vs ${ndias} dias anteriores`}</small></div>
+    <div class="kpi"><span><i class="lg spec"></i>Especificação · /prd</span><b>${usd(cPrd)}</b><small>${cTot ? Math.round(cPrd / cTot * 100) + '% do total' : nSes(ss.filter(x => x.fase === 'prd'))}</small></div>
+    <div class="kpi"><span><i class="lg exec"></i>Execução</span><b>${usd(cExec)}</b><small>${cTot ? Math.round(cExec / cTot * 100) + '% do total' : nSes(ss.filter(x => x.fase !== 'prd'))}</small></div></div>`;
+  // gráfico: um bloco por dia (ou semana, em períodos longos), /prd embaixo e execução em cima
+  const semanal = ndias > 45, passo = semanal ? 7 : 1, blocos = [];
+  for (let d = de; d <= ate; d = somaDias(d, passo)) blocos.push({ini: d, fim: semanal ? (somaDias(d, 6) > ate ? ate : somaDias(d, 6)) : d, prd: 0, exec: 0});
+  for (const x of ss) { const b = blocos[Math.floor((new Date(x.dia + 'T12:00') - new Date(de + 'T12:00')) / 864e5 / passo)]; if (b) b[x.fase === 'prd' ? 'prd' : 'exec'] += x.custo || 0; }
+  const max = Math.max(...blocos.map(b => b.prd + b.exec), 0.01), marca = Math.ceil(blocos.length / 6);
+  const barras = blocos.map((b, i) => `<div class="cb" title="${semanal ? diaCurto(b.ini) + '–' + diaCurto(b.fim) : diaCurto(b.ini)} · ${usd(b.prd + b.exec)} (/prd ${usd(b.prd)} · execução ${usd(b.exec)})">
+      <i class="exec" style="height:${b.exec / max * 100}%"></i><i class="spec" style="height:${b.prd / max * 100}%"></i>
+      <span>${i % marca === 0 || i === blocos.length - 1 ? (semanal ? diaCurto(b.ini) : diaCurto(b.ini)) : ''}</span></div>`).join('');
+  const grafico = `<div class="cchart"><div class="ctop"><span>Custo por ${semanal ? 'semana' : 'dia'}</span><span>máx. ${usd(max)}</span></div><div class="cbars" style="--n:${blocos.length}">${barras}</div></div>`;
+  // PRDs: a lista também é o filtro (marque um ou vários)
+  const lista = Object.values(porPrd).sort((a, b) => (b.prd + b.exec) - (a.prd + a.exec)), maxP = Math.max(...lista.map(p => p.prd + p.exec), 0.01);
+  const linhasPrd = lista.map(p => {
+    const on = S.tkSel.has(p.key), apagado = S.tkSel.size && !on, st = ST[p.status] || ['fila', p.status];
+    return `<button class="prow ${on ? 'on' : ''} ${apagado ? 'off' : ''}" data-tkprd="${esc(p.key)}" aria-pressed="${on}">
+      <span class="ck">${on ? '✓' : ''}</span>
+      <span class="pinfo"><span class="pid">${esc(p.projeto)} · ${esc(p.id)} <span class="pst">${ICO[st[0]] || ''}${esc(st[1] || '')}</span></span><span class="ptit">${esc(p.titulo)}</span></span>
+      <span class="pbar"><i class="spec" style="width:${p.prd / maxP * 100}%"></i><i class="exec" style="width:${p.exec / maxP * 100}%"></i></span>
+      <span class="pval">${temCusto ? `<b>${usd(p.prd + p.exec)}</b><small>${p.prd ? num(p.prd) : '—'} + ${p.exec ? num(p.exec) : '—'}</small>` : `<b>${p.sids.size}</b><small>sess${p.sids.size === 1 ? 'ão' : 'ões'}</small>`}</span></button>`;
+  }).join('');
+  // modelos: tokens nunca somam modelos diferentes; uma linha por harness · modelo
+  const porMod = {};
+  for (const x of ss) {
+    const m = porMod[x.harness + '|' + x.modelo] || (porMod[x.harness + '|' + x.modelo] = {harness: x.harness, modelo: x.modelo, entrada: 0, cache: 0, saida: 0, custo: null, sids: new Set()});
+    m.entrada += x.entrada; m.cache += x.cache; m.saida += x.saida; if (x.custo !== null && x.custo !== undefined) m.custo = (m.custo || 0) + x.custo; m.sids.add(x.sid); m.sessoes = m.sids.size;
+  }
+  const mods = Object.values(porMod).sort((a, b) => (b.custo || 0) - (a.custo || 0) || (b.entrada + b.cache + b.saida) - (a.entrada + a.cache + a.saida));
+  const linhasMod = mods.map(m => {
+    const tot = m.entrada + m.cache + m.saida || 1;
+    return `<div class="mrow"><span class="mnome"><i class="dotm" style="background:${corDe(m.harness)}"></i>${esc(m.modelo)}<small>${esc(HAR[m.harness]?.nome || m.harness)} · ${m.sessoes} sess${m.sessoes === 1 ? 'ão' : 'ões'}</small></span>
+      <span class="mtok">${kfmt(tot)} tokens</span><span class="mix" title="entrada ${kfmt(m.entrada)} · cache ${kfmt(m.cache)} · saída ${kfmt(m.saida)}"><i class="in" style="width:${m.entrada / tot * 100}%"></i><i class="ca" style="width:${m.cache / tot * 100}%"></i><i class="out" style="width:${m.saida / tot * 100}%"></i></span>
+      <span class="mval">${usd(m.custo)}</span></div>`;
+  }).join('');
+  const c = t.custo || {}, avisoCusto = c.erro ? `<div class="warnbox">Custo indisponível agora: ${esc(c.erro)}</div>`
+    : !c.disponivel ? `<div class="warnbox">${esc(c.dica || 'Sem o tokscale, a página mostra só os tokens.')} Sem ele, aparecem só os tokens.</div>` : '';
+  const vazio = !ss.length ? `<div class="empty"><b>Nada neste período</b>Nenhuma sessão de /prd ou de execução entre ${diaCurto(de)} e ${diaCurto(ate)}${S.proj !== 'todos' ? ' em ' + esc(S.proj) : ''}.</div>` : '';
+  return `<div class="crumbs">Tokens · ${diaCurto(de)} a ${diaCurto(ate)}</div><h1 class="dtitle">Tokens e custo</h1>${filtros}${avisoCusto}${vazio}
+    ${ss.length || lista.length ? `${kpis}${grafico}
+    <div class="tkcols">
+      <section><h3><span>PRDs</span><span>${S.tkSel.size ? 'só os marcados entram nos números' : 'toque para filtrar'}</span></h3><div class="plist">${linhasPrd}</div></section>
+      <section><h3><span>Modelos</span><span><i class="lg lin"></i>entrada <i class="lg lca"></i>cache <i class="lg lout"></i>saída</span></h3><div class="mlist">${linhasMod}</div></section>
+    </div>` : ''}
+    <p class="ro">Só sessões do jig: as do /prd (pelo ID da sessão do Claude Code em que o PRD foi escrito) e as que o jig abriu para executar. Custo estimado pelo preço de API (tabela do tokscale); com assinatura, não é o que você paga. Tokens não somam modelos diferentes; dólares, sim.</p>`;
 }
 
 /* ---------- paleta ⌘K ---------- */
@@ -596,6 +667,9 @@ document.addEventListener('click', e => {
   const spn = t.closest('[data-span]'); if (spn) { S.selSpan = spn.dataset.span; return render('forcar'); }
   if (t.closest('[data-sofala]')) { S.soFala = !S.soFala; try { localStorage.setItem('jig.soFala', S.soFala ? '1' : ''); } catch (e) {} return render('forcar'); }
   const ac = t.closest('[data-acao]'); if (ac) { const a = ac.dataset.acao; if (a === 'rodar') rodar(); if (a === 'parar') parar(); if (a === 'voltar') { S.aberto = false; render(true); } return; }
+  const tp = t.closest('[data-tkper]'); if (tp) { S.tkPer = tp.dataset.tkper; if (S.tkPer === 'custom' && !S.tkDe) { const [a, b] = periodo(); S.tkDe = a; S.tkAte = b; } return mudouFaixa(); }
+  const tk = t.closest('[data-tkprd]'); if (tk) { const k = tk.dataset.tkprd; S.tkSel.has(k) ? S.tkSel.delete(k) : S.tkSel.add(k); return render('forcar'); }
+  if (t.closest('[data-tklimpar]')) { S.tkSel.clear(); return render('forcar'); }
   const fi = t.closest('[data-fila]'); if (fi) return porNaFila(prd(fi.dataset.fila));
   const tr = t.closest('[data-trocar]'); if (tr) return trocarHarness(prd(tr.dataset.trocar));
   const vi = t.closest('[data-visto]'); if (vi) return marcarVisto(vi.dataset.visto);
@@ -614,6 +688,10 @@ document.addEventListener('toggle', e => {
   if (d.dataset?.keep) d.open ? S.abertos.add(d.dataset.keep) : S.abertos.delete(d.dataset.keep);
 }, true);
 document.addEventListener('change', e => {
+  const el = e.target;
+  if (el.matches('[data-tkproj]')) return trocarProj(el.value);
+  if (el.matches('[data-tkde]') && el.value) { S.tkDe = el.value; return mudouFaixa(); }
+  if (el.matches('[data-tkate]') && el.value) { S.tkAte = el.value; return mudouFaixa(); }
   const f = e.target.closest('form'); if (!f) return;
   if (f.dataset.resp && e.target.name === 'op') {
     const p = prd(f.dataset.resp), novo = p?.pendencia?.acoes.find(a => a.id === e.target.value);

@@ -244,6 +244,7 @@ def _mostrar_resultado(r) -> None:
 def prd_novo(
     titulo: str = typer.Argument(..., help="Título curto do PRD."),
     tipo: str = typer.Option("feature", "--tipo", "-t", help="feature, bug ou refatoracao."),
+    sessao: str = typer.Option(None, "--sessao", help="ID da sessão do Claude Code (o /prd passa sozinho): entra no custo do PRD."),
 ) -> None:
     """Cria um PRD no backlog a partir do modelo do tipo escolhido."""
     from jig import prd
@@ -252,6 +253,8 @@ def prd_novo(
         typer.echo(f"Tipo inválido: {tipo}. Use {', '.join(prd.TIPOS)}.")
         raise typer.Exit(1)
     caminho = prd.criar(_backlog(), titulo, tipo)
+    if sessao:
+        prd.anotar_sessao(caminho, sessao)
     typer.echo(f"Criado: {caminho}")
     typer.echo("Preencha as seções com [PREENCHER] (ou use /prd no Claude Code) e rode `jig prd checar`.")
 
@@ -270,11 +273,16 @@ def prd_listar() -> None:
 
 
 @prd_app.command("checar")
-def prd_checar(alvo: str = typer.Argument(..., help="Id (PRD-001 ou 1) ou caminho do arquivo.")) -> None:
-    """Confere a regra de pronto sem mudar nada."""
+def prd_checar(
+    alvo: str = typer.Argument(..., help="Id (PRD-001 ou 1) ou caminho do arquivo."),
+    sessao: str = typer.Option(None, "--sessao", help="ID da sessão do Claude Code (o /prd passa sozinho): entra no custo do PRD."),
+) -> None:
+    """Confere a regra de pronto (só anota a sessão do /prd, se vier)."""
     from jig import prd
 
     backlog, caminho, p = _abrir(alvo)
+    if sessao:
+        prd.anotar_sessao(caminho, sessao)
     r = prd.checar(p, {x.id for x in prd.listar(backlog)})
     _mostrar_resultado(r)
     if r.pronto:
@@ -284,11 +292,16 @@ def prd_checar(alvo: str = typer.Argument(..., help="Id (PRD-001 ou 1) ou caminh
 
 
 @prd_app.command("pronto")
-def prd_pronto(alvo: str = typer.Argument(..., help="Id (PRD-001 ou 1) ou caminho do arquivo.")) -> None:
+def prd_pronto(
+    alvo: str = typer.Argument(..., help="Id (PRD-001 ou 1) ou caminho do arquivo."),
+    sessao: str = typer.Option(None, "--sessao", help="ID da sessão do Claude Code (o /prd passa sozinho): entra no custo do PRD."),
+) -> None:
     """Confere a regra de pronto e, se passar, muda o status para `pronto` (entra na fila)."""
     from jig import prd
 
     backlog, caminho, p = _abrir(alvo)
+    if sessao:
+        prd.anotar_sessao(caminho, sessao)
     r = prd.checar(p, {x.id for x in prd.listar(backlog)})
     _mostrar_resultado(r)
     if not r.pronto:
