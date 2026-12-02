@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import os
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from jig import skills as skillsmod
@@ -358,41 +358,88 @@ def retrato() -> dict:
 # ---------------------------------------------------------------- tokens
 
 
-def tokens(dias: int = 7) -> dict:
-    """Duas visões, agrupadas por harness: harness · modelo e harness · modelo · projeto. Sem total geral."""
-    evs = eventos(max(dias, 1))
-    hoje = datetime.now().date()
-    datas = [(hoje - timedelta(days=d)).isoformat() for d in range(dias - 1, -1, -1)]
-    por_modelo: dict[tuple[str, str], dict] = {}
-    por_projeto: dict[tuple[str, str, str], dict] = {}
+MAX_DIAS_TOKENS = 366
 
-    def somar(alvo: dict, e: dict) -> None:
-        alvo["total"] += int(e.get("tokens") or 0)
-        alvo["sessoes"] += 1
-        if e.get("tokens_entrada") is None:
-            alvo["separado"] = False
-        else:
-            alvo["entrada"] += int(e.get("tokens_entrada") or 0)
-            alvo["cache"] += int(e.get("tokens_cache") or 0)
-            alvo["saida"] += int(e.get("tokens_saida") or 0)
 
+def _dia(texto: str | None, padrao: date) -> date:
+    try:
+        return date.fromisoformat(str(texto)[:10]) if texto else padrao
+    except ValueError:
+        return padrao
+
+
+def tokens(desde: str | None = None, ate: str | None = None, custo_por_sessao=None) -> dict:
+    """Uma linha por sessão do Jig no período (e por modelo, quando o tokscale detalha):
+    as do /prd (fase "prd", pelos IDs em `sessoes_prd` de cada PRD) e as que o Jig abriu (fase
+    "exec"). O painel filtra e soma por PRD, projeto e modelo. O custo vem do tokscale, pelo ID da
+    sessão; sem ele (ou para logs antigos sem ID), fica `None` e valem os tokens do Jig.
+    Uma sessão retomada (mesmo ID em várias sessões do Jig) conta uma vez só, no primeiro dia."""
+    if custo_por_sessao is None:
+        from jig.tokscale import por_sessao as custo_por_sessao
+    hoje = date.today()
+    d_ate = min(_dia(ate, hoje), hoje)
+    d_desde = max(_dia(desde, d_ate - timedelta(days=6)), hoje - timedelta(days=MAX_DIAS_TOKENS - 1))
+    if d_desde > d_ate:
+        d_desde, d_ate = d_ate, d_desde
+    a, b = d_desde.isoformat(), d_ate.isoformat()
+
+    unidades: dict[str, dict] = {}
+    evs = eventos((hoje - d_desde).days + 1)
     for e in evs:
-        if e.get("tipo") != "sessao_fim" or not e.get("tokens"):
+        if e.get("tipo") != "sessao_fim" or not (e.get("tokens") or e.get("sessao_harness")):
             continue
-        dia = str(e.get("hora", ""))[:10]
-        if dia not in datas:
+        h = e.get("harness") or harness_de(e.get("provider", "anthropic"))
+        chave = f"{h}:{e['sessao_harness']}" if e.get("sessao_harness") else f"jig:{e.get('sessao')}"
+        u = unidades.get(chave)
+        if u is None:
+            u = unidades[chave] = {"id": e.get("sessao_harness") or "", "prd": f"{e.get('projeto') or '?'}/{e.get('prd') or '?'}",
+                                   "projeto": e.get("projeto") or "?", "fase": "exec", "harness": h, "dia": str(e.get("hora", ""))[:10],
+                                   "modelos": {}}
+        m = u["modelos"].setdefault(e.get("modelo") or "?", {"entrada": 0, "cache": 0, "saida": 0, "total": 0})
+        m["total"] += int(e.get("tokens") or 0)
+        m["entrada"] += int(e.get("tokens_entrada") or 0)
+        m["cache"] += int(e.get("tokens_cache") or 0)
+        m["saida"] += int(e.get("tokens_saida") or 0)
+
+    prds: dict[str, dict] = {}
+    for proj in listar_projetos():
+        backlog = Path(proj["caminho"]) / ".jig" / "backlog"
+        try:
+            lista = prdmod.listar(backlog)
+        except (OSError, ValueError):
             continue
-        h, m, proj = e.get("harness") or harness_de(e.get("provider", "anthropic")), e.get("modelo") or "?", e.get("projeto") or "?"
-        a = por_modelo.setdefault((h, m), {"harness": h, "modelo": m, "entrada": 0, "cache": 0, "saida": 0, "total": 0,
-                                           "sessoes": 0, "separado": True, "serie": [0] * len(datas)})
-        somar(a, e)
-        a["serie"][datas.index(dia)] += int(e.get("tokens") or 0)
-        b = por_projeto.setdefault((h, m, proj), {"harness": h, "modelo": m, "projeto": proj, "entrada": 0, "cache": 0,
-                                                  "saida": 0, "total": 0, "sessoes": 0, "separado": True})
-        somar(b, e)
-    ordem = lambda x: (x["harness"], -x["total"])  # noqa: E731
-    return {"dias": datas, "por_modelo": sorted(por_modelo.values(), key=ordem),
-            "por_projeto": sorted(por_projeto.values(), key=lambda x: (x["harness"], x["modelo"], -x["total"]))}
+        for p in lista:
+            key = f"{proj['nome']}/{p.id}"
+            prds[key] = {"titulo": p.titulo, "status": STATUS_UI.get(p.status, p.status)}
+            for s in prdmod.sessoes_prd(p):
+                unidades.setdefault(f"prd:{s['id']}", {"id": s["id"], "prd": key, "projeto": proj["nome"], "fase": "prd",
+                                                       "harness": "claude-code", "dia": s["dia"], "modelos": {}})
+    t = _turno(evs)
+    if t.get("estado") != "parado" and t.get("prd") and f"{t.get('projeto')}/{t['prd']}" in prds:
+        prds[f"{t.get('projeto')}/{t['prd']}"]["status"] = "rodando"
+
+    for chave, u in unidades.items():
+        u["sid"] = chave
+    no_periodo = [u for u in unidades.values() if a <= u["dia"] <= b]
+    ids = {u["id"] for u in no_periodo if u["id"]}
+    custo = custo_por_sessao(a, b) if ids else {"disponivel": True, "erro": "", "dica": "", "sessoes": {}}
+    detalhe = custo.get("sessoes") or {}
+
+    sessoes = []
+    for u in no_periodo:
+        base = {"sid": u["sid"], "prd": u["prd"], "projeto": u["projeto"], "fase": u["fase"], "dia": u["dia"], "harness": u["harness"]}
+        linhas = detalhe.get(u["id"]) if u["id"] else None
+        if linhas:
+            sessoes += [{**base, "modelo": ln["modelo"], "entrada": ln["entrada"], "cache": ln["cache"], "saida": ln["saida"],
+                         "custo": ln["custo"]} for ln in linhas]
+            continue
+        for modelo, m in u["modelos"].items():  # sem o tokscale: os tokens que o Jig registrou, sem custo
+            separado = m["entrada"] + m["cache"] + m["saida"]
+            sessoes.append({**base, "modelo": modelo, "entrada": m["entrada"] if separado else m["total"], "cache": m["cache"],
+                            "saida": m["saida"], "custo": None})
+    sessoes.sort(key=lambda x: (x["dia"], x["prd"]))
+    return {"desde": a, "ate": b, "sessoes": sessoes, "prds": prds,
+            "custo": {k: custo.get(k, "") for k in ("disponivel", "erro", "dica")}}
 
 
 # ---------------------------------------------------------------- agentes, regras e memória

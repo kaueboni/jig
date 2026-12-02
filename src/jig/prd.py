@@ -6,6 +6,7 @@ regra de pronto é o portão de entrada da fila.
 
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
 from dataclasses import dataclass, field
@@ -257,3 +258,36 @@ def mudar_campo(caminho: Path, campo: str, valor) -> None:
     if valor is not None:
         cabecalho += f"\n{campo}: {valor}"
     caminho.write_text(f"---\n{cabecalho}\n---\n{texto[m.end():]}", encoding="utf-8")
+
+
+_ID_SESSAO = re.compile(r"^[A-Za-z0-9_-]{6,128}$")
+
+
+def anotar_sessao(caminho: Path, sessao: str, dia: str | None = None) -> bool:
+    """Anota no cabeçalho do PRD a sessão do Claude Code em que o /prd trabalhou nele
+    (`sessoes_prd`), para a página Tokens somar o custo da especificação. Repetir não duplica.
+    Ignora o que não parece um ID (por exemplo `${CLAUDE_SESSION_ID}` sem substituição)."""
+    sessao = (sessao or "").strip()
+    if not _ID_SESSAO.match(sessao):
+        return False
+    texto = caminho.read_text(encoding="utf-8-sig")
+    m = _FRONTMATTER.match(texto)
+    if not m:
+        raise ValueError("o PRD não começa com o cabeçalho entre linhas ---")
+    meta = yaml.safe_load(m.group(1)) or {}
+    lista = [x for x in (meta.get("sessoes_prd") or []) if isinstance(x, dict) and x.get("id")]
+    if any(x["id"] == sessao for x in lista):
+        return False
+    lista.append({"id": sessao, "dia": dia or date.today().isoformat()})
+    linha = "sessoes_prd: " + json.dumps(lista, ensure_ascii=False)
+    cabecalho, n = re.subn(r"(?m)^sessoes_prd:.*$", lambda _: linha, m.group(1))
+    if n == 0:
+        cabecalho += "\n" + linha
+    caminho.write_text(f"---\n{cabecalho}\n---\n{texto[m.end():]}", encoding="utf-8")
+    return True
+
+
+def sessoes_prd(p: Prd) -> list[dict]:
+    """As sessões do /prd anotadas no PRD: [{"id", "dia"}]."""
+    return [{"id": str(x["id"]), "dia": str(x.get("dia") or "")} for x in (p.meta.get("sessoes_prd") or [])
+            if isinstance(x, dict) and x.get("id")]

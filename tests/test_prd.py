@@ -181,3 +181,31 @@ def test_claude_instalar(tmp_path, monkeypatch):
     assert claude.instalar(forcar=True) == [("prd", "atualizado")]
     texto = (tmp_path / "commands" / "prd.md").read_text(encoding="utf-8")
     assert texto.startswith("---\ndescription:") and "$ARGUMENTS" in texto
+
+
+def test_sessoes_do_prd_no_cabecalho(tmp_path):
+    caminho = _escrever(tmp_path, PRONTO)
+    assert prd.anotar_sessao(caminho, "3f2a9c1e-0000-4000-8000-000000000001", "2026-11-30")
+    assert not prd.anotar_sessao(caminho, "3f2a9c1e-0000-4000-8000-000000000001")  # repetir não duplica
+    assert not prd.anotar_sessao(caminho, "${CLAUDE_SESSION_ID}")  # substituição que não aconteceu
+    assert prd.anotar_sessao(caminho, "outra-sessao-22")
+    p = prd.ler(caminho)
+    assert [s["id"] for s in prd.sessoes_prd(p)] == ["3f2a9c1e-0000-4000-8000-000000000001", "outra-sessao-22"]
+    assert prd.sessoes_prd(p)[0]["dia"] == "2026-11-30" and p.titulo == "Carrinho compartilhado"
+    assert prd.checar(p).pronto  # o campo novo não atrapalha a regra de pronto
+
+
+def test_cli_anota_a_sessao_do_prd(projeto_jig):
+    runner = CliRunner()
+    assert runner.invoke(app, ["prd", "novo", "Carrinho", "--sessao", "sessao-a-123"]).exit_code == 0
+    caminho = next((projeto_jig / ".jig" / "backlog").glob("PRD-001-*.md"))
+    runner.invoke(app, ["prd", "checar", "1", "--sessao", "sessao-b-456"])
+    runner.invoke(app, ["prd", "pronto", "1", "--sessao", "sessao-b-456"])
+    assert [s["id"] for s in prd.sessoes_prd(prd.ler(caminho))] == ["sessao-a-123", "sessao-b-456"]
+
+
+def test_comando_prd_passa_o_id_da_sessao():
+    texto = claude.conteudo("prd")
+    for cmd in ("jig prd novo", "jig prd checar", "jig prd pronto"):
+        linha = next(l for l in texto.splitlines() if cmd in l and "--sessao" in l)
+        assert "--sessao ${CLAUDE_SESSION_ID}" in linha

@@ -1,25 +1,20 @@
-"""Tokscale: o uso de toda a máquina na página Tokens (opcional, só tokens, sem custo)."""
+"""Tokscale: custo estimado de cada sessão do Jig, pelo ID (opcional)."""
 
 import json
 import subprocess
-from datetime import date
 
 import pytest
 
 from jig import doctor, tokscale
 
-HOJE = date(2026, 12, 1)
-
-
-def _grafico():
-    def cli(client, model, inp, out, cr=0, cw=0, rs=0, msgs=1):
-        return {"client": client, "modelId": model, "providerId": "anthropic", "messages": msgs, "cost": 9.99,
-                "tokens": {"input": inp, "output": out, "cacheRead": cr, "cacheWrite": cw, "reasoning": rs}}
-    return {"meta": {"version": "4.23.1"}, "contributions": [
-        {"date": "2026-11-30", "clients": [cli("claude", "claude-sonnet-4-5", 100, 50, 1000, 200, msgs=2), cli("codex", "gpt-5", 10, 5, rs=5)]},
-        {"date": "2026-12-01", "clients": [cli("claude", "claude-sonnet-4-5", 1, 1), cli("claude", "claude-opus-4-5", 7, 3)]},
-        {"date": "2026-11-01", "clients": [cli("claude", "claude-sonnet-4-5", 999999, 0)]},  # fora da janela
-    ]}
+RELATORIO = {"groupBy": "client,session,model", "entries": [
+    {"client": "claude", "sessionId": "abc", "model": "claude-opus-5-5", "input": 100, "output": 50, "cacheRead": 1000,
+     "cacheWrite": 200, "reasoning": 10, "messageCount": 3, "cost": 1.25},
+    {"client": "claude", "sessionId": "abc", "model": "claude-haiku-5-5", "input": 1, "output": 1, "cacheRead": 0,
+     "cacheWrite": 0, "reasoning": 0, "cost": 0.01},
+    {"client": "opencode", "sessionId": "ses_9", "model": "gemini-3-pro", "input": 5, "output": 5, "cost": None},
+    {"client": "codex", "model": "sem-sessao", "input": 1, "output": 1, "cost": 1},
+]}
 
 
 @pytest.fixture(autouse=True)
@@ -42,49 +37,44 @@ def _ok(saida, chamadas=None):
     return executar
 
 
-def test_resumir_por_cliente_e_modelo_sem_somar_modelos():
-    datas = ["2026-11-30", "2026-12-01"]
-    linhas = tokscale.resumir(_grafico(), datas)
-    chaves = {(l["cliente"], l["modelo"]) for l in linhas}
-    assert chaves == {("claude", "claude-sonnet-4-5"), ("claude", "claude-opus-4-5"), ("codex", "gpt-5")}
-    sonnet = next(l for l in linhas if l["modelo"] == "claude-sonnet-4-5")
-    assert (sonnet["entrada"], sonnet["cache"], sonnet["saida"]) == (101, 1200, 51)
-    assert sonnet["total"] == 1352 and sonnet["serie"] == [1350, 2] and sonnet["mensagens"] == 3
-    assert sonnet["harness"] == "claude-code" and sonnet["nome_cliente"] == "Claude Code"
-    gpt = next(l for l in linhas if l["cliente"] == "codex")
-    assert gpt["saida"] == 10 and gpt["harness"] == ""  # raciocínio entra na saída
-    assert all("cost" not in l and "custo" not in l for l in linhas)  # só tokens
+def test_linhas_por_sessao_e_modelo():
+    s = tokscale.linhas_por_sessao(RELATORIO)
+    assert set(s) == {"abc", "ses_9"}
+    opus = s["abc"][0]
+    assert (opus["entrada"], opus["cache"], opus["saida"], opus["custo"]) == (100, 1200, 60, 1.25)  # raciocínio na saída
+    assert len(s["abc"]) == 2 and s["ses_9"][0]["custo"] is None
 
 
-def test_uso_sem_tokscale_instalado(monkeypatch):
+def test_por_sessao_sem_tokscale(monkeypatch):
     monkeypatch.setattr(tokscale.shutil, "which", lambda nome: None)
-    r = tokscale.uso(7, executar=lambda cmd: pytest.fail("não deveria rodar"), hoje=HOJE)
-    assert r["disponivel"] is False and "npm install -g tokscale" in r["dica"] and len(r["dias"]) == 7
+    r = tokscale.por_sessao("2026-11-01", "2026-12-01", executar=lambda cmd: pytest.fail("não deveria rodar"))
+    assert r["disponivel"] is False and "npm install -g tokscale" in r["dica"] and r["sessoes"] == {}
 
 
-def test_uso_roda_offline_na_janela_e_guarda_cache(monkeypatch):
+def test_por_sessao_roda_offline_no_periodo_e_guarda_cache(monkeypatch):
     _com_tokscale(monkeypatch)
     chamadas = []
-    r = tokscale.uso(2, executar=_ok(_grafico(), chamadas), hoje=HOJE)
-    assert r["disponivel"] and not r["erro"] and r["versao"] == "4.23.1" and len(r["linhas"]) == 3
-    assert chamadas[0] == ["/usr/bin/tokscale", "graph", "--since", "2026-11-30", "--until", "2026-12-01", "--offline", "--no-spinner"]
-    tokscale.uso(2, executar=_ok(_grafico(), chamadas), hoje=HOJE)
-    assert len(chamadas) == 1  # segunda leitura veio do cache
-    tokscale.limpar_cache()
-    tokscale.uso(2, executar=_ok(_grafico(), chamadas), hoje=HOJE)
-    assert len(chamadas) == 2
+    r = tokscale.por_sessao("2026-11-01", "2026-12-01", executar=_ok(RELATORIO, chamadas))
+    assert r["disponivel"] and not r["erro"] and set(r["sessoes"]) == {"abc", "ses_9"}
+    assert chamadas[0] == ["/usr/bin/tokscale", "models", "--json", "--group-by", "client,session,model",
+                           "--since", "2026-11-01", "--until", "2026-12-01", "--offline", "--no-spinner"]
+    tokscale.por_sessao("2026-11-01", "2026-12-01", executar=_ok(RELATORIO, chamadas))
+    assert len(chamadas) == 1  # veio do cache
+    tokscale.por_sessao("2026-10-01", "2026-12-01", executar=_ok(RELATORIO, chamadas))
+    assert len(chamadas) == 2  # outro período, outra leitura
 
 
-def test_uso_mostra_erros_sem_levantar(monkeypatch):
+def test_por_sessao_mostra_erros_sem_levantar(monkeypatch):
     _com_tokscale(monkeypatch)
     falha = lambda cmd: subprocess.CompletedProcess(cmd, 2, stdout="", stderr="algo\nerror: deu ruim")  # noqa: E731
-    assert tokscale.uso(7, executar=falha, hoje=HOJE)["erro"] == "error: deu ruim"
+    assert tokscale.por_sessao("2026-11-01", executar=falha)["erro"] == "tokscale: error: deu ruim"
+    tokscale.limpar_cache()
     lixo = lambda cmd: subprocess.CompletedProcess(cmd, 0, stdout="não é json", stderr="")  # noqa: E731
-    assert "JSON" in tokscale.uso(7, executar=lixo, hoje=HOJE)["erro"]
+    assert "JSON" in tokscale.por_sessao("2026-11-01", executar=lixo)["erro"]
 
     def demora(cmd):
         raise subprocess.TimeoutExpired(cmd, 1)
-    assert "passou de" in tokscale.uso(7, executar=demora, hoje=HOJE)["erro"]
+    assert "passou de" in tokscale.por_sessao("2026-11-01", executar=demora)["erro"]
 
 
 def test_jig_tokscale_aponta_outro_executavel(monkeypatch):

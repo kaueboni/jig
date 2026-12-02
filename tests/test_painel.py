@@ -79,9 +79,8 @@ def test_leituras(srv, projeto, monkeypatch):
     assert status == 200 and dados["eventos"] and dados["desde"] > 0
     sid = next(e["sessao"] for e in dados["eventos"] if e.get("tipo") == "sessao_inicio")
     assert _pedir(srv, "GET", f"/api/eventos?sessao={sid}")[1]["eventos"][0]["tipo"] == "sessao_inicio"
-    assert _pedir(srv, "GET", "/api/tokens?dias=7")[1]["dias"]
-    tks = _pedir(srv, "GET", "/api/tokscale?dias=7&forcar=1")[1]
-    assert len(tks["dias"]) == 7 and tks["disponivel"] is False and tks["dica"]
+    tk = _pedir(srv, "GET", "/api/tokens?forcar=1")[1]
+    assert tk["desde"] <= tk["ate"] and tk["custo"]["disponivel"] is False and "sessoes" in tk
     assert "developer" in _pedir(srv, "GET", "/api/agentes?projeto=app")[1]["papeis"]
     assert _pedir(srv, "GET", "/api/regras")[0] == 200
     assert _pedir(srv, "GET", "/api/memoria?projeto=app")[1]["projeto"] == "app"

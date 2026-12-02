@@ -6,8 +6,8 @@ Só escuta em 127.0.0.1. Segurança local (obrigatória):
   em todo `GET /api/*` (outra aba ou site não consegue ler nem agir);
 - sem CORS; `cache-control: no-store` em tudo.
 
-Leitura: `GET /api/retrato`, `/api/eventos?desde=&arquivo=` (ou `?sessao=`), `/api/tokens?dias=7`,
-`/api/tokscale?dias=7` (uso de toda a máquina, se o tokscale estiver instalado), `/api/agentes?projeto=`, `/api/regras`, `/api/memoria?projeto=`.
+Leitura: `GET /api/retrato`, `/api/eventos?desde=&arquivo=` (ou `?sessao=`), `/api/tokens?desde=&ate=` (sessões do Jig com custo do tokscale),
+`/api/agentes?projeto=`, `/api/regras`, `/api/memoria?projeto=`.
 Ações: `POST /api/rodar`, `/api/parar`, `/api/responder`, `/api/fila`, `/api/ordem`, `/api/visto`,
 `/api/regra`, `/api/trocar`. O turno roda num processo à parte, que sobrevive ao painel.
 """
@@ -190,21 +190,11 @@ def leitura(caminho: str, q: dict) -> dict:
         nome, pos, evs = eventos.ler_desde(um("arquivo"), desde)
         return {"arquivo": nome, "desde": pos, "eventos": evs, "hoje": eventos.arquivo_do_dia().name}
     if caminho == "/api/tokens":
-        try:
-            dias = max(1, min(int(um("dias", "7") or 7), 60))
-        except ValueError:
-            dias = 7
-        return retrato.tokens(dias)
-    if caminho == "/api/tokscale":
-        from jig import tokscale
-
-        try:
-            dias = max(1, min(int(um("dias", "7") or 7), 60))
-        except ValueError:
-            dias = 7
         if um("forcar"):
+            from jig import tokscale
+
             tokscale.limpar_cache()
-        return tokscale.uso(dias)
+        return retrato.tokens(um("desde"), um("ate"))
     try:
         if caminho == "/api/agentes":
             return retrato.agentes(um("projeto"))

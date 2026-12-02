@@ -78,18 +78,51 @@ def test_inbox_junta_projetos_e_marca_visto(projeto, tmp_path):
     assert ("pr", "loja/PRD-001") not in {(i["tipo"], i.get("prd")) for i in retrato.retrato()["inbox"]}
 
 
-def test_tokens_por_harness_modelo_e_projeto(projeto):
+def _sem_tokscale(desde, ate):
+    return {"disponivel": False, "erro": "", "dica": "instale", "sessoes": {}}
+
+
+def test_tokens_sessoes_do_jig_sem_tokscale(projeto):
     _rodar_com_log(ComModelo())
-    t = retrato.tokens(7)
-    assert len(t["dias"]) == 7 and "total_geral" not in t
-    linhas = {(x["harness"], x["modelo"]): x for x in t["por_modelo"]}
-    assert set(linhas) == {("claude-code", "claude-opus-5-5"), ("claude-code", "claude-sonnet-5-5")}
-    sonnet = linhas[("claude-code", "claude-sonnet-5-5")]
-    assert sonnet["sessoes"] == 4 and sonnet["total"] == 4000 and sonnet["serie"][-1] == 4000
-    assert all(x["projeto"] == "app" for x in t["por_projeto"])
-    # bate com os eventos sessao_fim
+    t = retrato.tokens(custo_por_sessao=_sem_tokscale)
+    assert t["custo"]["disponivel"] is False and t["ate"] >= t["desde"]
+    assert {x["fase"] for x in t["sessoes"]} == {"exec"} and all(x["custo"] is None for x in t["sessoes"])
+    assert {x["prd"] for x in t["sessoes"]} == {"app/PRD-001"} and t["prds"]["app/PRD-001"]["titulo"]
+    # sessões retomadas (mesmo ID do harness) contam uma vez, com os tokens de todas as rodadas
     fins = [e for e in retrato.eventos() if e.get("tipo") == "sessao_fim"]
-    assert sum(e["tokens"] for e in fins if e["modelo"] == "claude-sonnet-5-5") == sonnet["total"]
+    assert all(e.get("sessao_harness") for e in fins)
+    ids = {(e["harness"], e["sessao_harness"]) for e in fins}
+    assert len({x["sid"] for x in t["sessoes"]}) == len(ids) < len(fins)
+    assert sum(x["entrada"] for x in t["sessoes"]) == sum(e["tokens_entrada"] for e in fins)
+
+
+def test_tokens_com_custo_do_tokscale_e_sessao_do_prd(projeto):
+    from jig import prd as prdmod
+
+    _rodar_com_log(ComModelo())
+    caminho = next((projeto / ".jig" / "backlog").glob("PRD-001-*.md"))
+    assert prdmod.anotar_sessao(caminho, "sessao-do-prd-1")
+    pedidos = []
+
+    def tokscale_falso(desde, ate):
+        pedidos.append((desde, ate))
+        return {"disponivel": True, "erro": "", "dica": "", "sessoes": {
+            "s-dev": [{"modelo": "claude-sonnet-5-5", "entrada": 10, "cache": 20, "saida": 5, "custo": 1.5},
+                      {"modelo": "claude-haiku-5-5", "entrada": 1, "cache": 0, "saida": 1, "custo": 0.25}],
+            "sessao-do-prd-1": [{"modelo": "claude-opus-5-5", "entrada": 7, "cache": 0, "saida": 3, "custo": 2.0}]}}
+    t = retrato.tokens(custo_por_sessao=tokscale_falso)
+    assert pedidos and t["custo"]["disponivel"]
+    spec = [x for x in t["sessoes"] if x["fase"] == "prd"]
+    assert len(spec) == 1 and spec[0]["custo"] == 2.0 and spec[0]["prd"] == "app/PRD-001" and spec[0]["harness"] == "claude-code"
+    dev = [x for x in t["sessoes"] if x["custo"] in (1.5, 0.25)]
+    assert {x["modelo"] for x in dev} == {"claude-sonnet-5-5", "claude-haiku-5-5"} and len({x["sid"] for x in dev}) == 1
+    sem_dado = [x for x in t["sessoes"] if x["custo"] is None]
+    assert sem_dado and all(x["fase"] == "exec" for x in sem_dado)  # s-tl, s-adv, s-aud: o tokscale não achou
+
+
+def test_tokens_respeita_o_periodo(projeto):
+    _rodar_com_log(ComModelo())
+    assert retrato.tokens("2020-01-01", "2020-01-31", custo_por_sessao=_sem_tokscale)["sessoes"] == []
 
 
 def test_agentes_mostra_o_prompt_identico_ao_do_executor(projeto):
